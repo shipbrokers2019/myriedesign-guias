@@ -48,7 +48,7 @@
                     <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
                 </div>
             </div>
-            <p class="app-subtitle">Lector Inteligente de Guías</p>
+            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.2</span></p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
             <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
@@ -120,6 +120,11 @@
                     </div>
                 </div>
 
+                <!-- Aviso cuando no se detecta el courier automáticamente -->
+                <div id="avisoEmpresa" class="warning-box hidden">
+                    ⚠️ Empresa no detectada automáticamente en la guía. Verifica que la opción elegida sea la correcta.
+                </div>
+
                 <!-- Selector rápido de destinatarios -->
                 <div id="selectorRapidoContainer" class="suggestion-box hidden">
                     <label for="listaSugerencias" class="suggestion-label">👆 Destinatarios detectados:</label>
@@ -153,6 +158,12 @@
                         <button type="button" onclick="dictarVoz('telefonoCliente', this)" class="btn-voice" title="Dictar teléfono por voz" aria-label="Dictar teléfono por voz">🎤</button>
                     </div>
                 </div>
+
+                <!-- Texto crudo leído por OCR (para diagnosticar guías difíciles) -->
+                <details id="ocrDebugBox" class="ocr-debug hidden">
+                    <summary class="ocr-debug-summary">🔎 Ver texto leído por la IA</summary>
+                    <pre id="textoOCRCrudo" class="ocr-debug-pre"></pre>
+                </details>
             </div>
         </section>
 

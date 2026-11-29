@@ -483,6 +483,50 @@ body {
     color: var(--text-primary);
 }
 
+.warning-box {
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #b45309;
+    padding: 0.65rem 0.75rem;
+    border-radius: 0.75rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+[data-theme="dark"] .warning-box {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.14);
+}
+
+.ocr-debug {
+    border-top: 1px dashed var(--border-subtle);
+    padding-top: 0.6rem;
+}
+
+.ocr-debug-summary {
+    cursor: pointer;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    user-select: none;
+}
+
+.ocr-debug-pre {
+    margin: 0.5rem 0 0;
+    padding: 0.65rem;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.5rem;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 10rem;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 /* Action Buttons */
 .actions-stack {
     display: flex;

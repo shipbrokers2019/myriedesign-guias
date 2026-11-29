@@ -169,16 +169,86 @@ Saludos, Myriedesign`;
         });
     }
 
+    function detectarEmpresa(textoMayus) {
+        const textoCompacto = textoMayus.replace(/[^A-Z0-9]/g, '');
+        const reglas = [
+            {
+                empresa: 'ZOOM',
+                patrones: [
+                    /\bZ[O0]{2}M\b/,
+                    /\b200M\b/,
+                    /GRUPO\s*ZOOM/,
+                    /GROUP\s*ZOOM/,
+                    /ZOOM\s*INTERNATIONAL/,
+                    /ENCOMIENDAS\s*ZOOM/,
+                    /ZOOM\.RED/,
+                    /ZOOM\.COM/,
+                    /ZOOMEX/,
+                    /J[\-\s]?00138953/,
+                    /00138953/
+                ]
+            },
+            {
+                empresa: 'TEALCA',
+                patrones: [
+                    /TEALCA/,
+                    /TRANSFERENCIA\s+Y\s+ENLACE/,
+                    /J[\-\s]?00180071/,
+                    /00180071/
+                ]
+            },
+            {
+                empresa: 'LAE',
+                patrones: [
+                    /\bLAE\b/,
+                    /LIBERTY\s*EXPRESS/,
+                    /J[\-\s]?30816906/,
+                    /30816906/
+                ]
+            },
+            {
+                empresa: 'MRW',
+                patrones: [
+                    /\bMRW\b/,
+                    /MRWVE/,
+                    /MRW\.COM/,
+                    /MENSAJEROS\s+RADIO/,
+                    /J[\-\s]?30040548/,
+                    /30040548/,
+                    /J[\-\s]?00150188/
+                ]
+            }
+        ];
+
+        let mejorEmpresa = '';
+        let mejorPuntaje = 0;
+
+        for (const regla of reglas) {
+            let puntaje = 0;
+            for (const patron of regla.patrones) {
+                if (patron.test(textoMayus) || patron.test(textoCompacto)) {
+                    puntaje += 1;
+                }
+            }
+            if (puntaje > mejorPuntaje) {
+                mejorPuntaje = puntaje;
+                mejorEmpresa = regla.empresa;
+            }
+        }
+
+        return {
+            empresa: mejorEmpresa || 'MRW',
+            empresaDetectada: mejorPuntaje > 0
+        };
+    }
+
     function analizarTextoGuia(texto, telefonoPropio) {
         const textoStr = String(texto || '');
         const textoMayus = quitarAcentos(textoStr).toUpperCase();
         const lineas = textoStr.split('\n').map(l => l.trim()).filter(l => l.length > 2);
 
-        // 1. Empresa
-        let empresa = 'MRW';
-        if (textoMayus.includes('TEALCA')) empresa = 'TEALCA';
-        else if (textoMayus.includes('ZOOM')) empresa = 'ZOOM';
-        else if (/\bLAE\b/.test(textoMayus)) empresa = 'LAE';
+        // 1. Empresa (por nombre, variantes OCR, dominio y RIF)
+        const { empresa, empresaDetectada } = detectarEmpresa(textoMayus);
 
         // 2. Teléfonos
         const telefonos = extraerTelefonos(textoMayus, telefonoPropio);
@@ -234,6 +304,7 @@ Saludos, Myriedesign`;
 
         return {
             empresa,
+            empresaDetectada,
             telefonoPrincipal,
             telefonos,
             numeroGuia,
@@ -264,6 +335,7 @@ Saludos, Myriedesign`;
             normalizarTelefonoWhatsApp,
             extraerTelefonos,
             extraerNumeroGuia,
+            detectarEmpresa,
             analizarTextoGuia,
             construirMensajeWhatsApp
         };
@@ -393,6 +465,9 @@ Saludos, Myriedesign`;
         $('numeroGuia').value = '';
         $('selectorRapidoContainer').classList.add('hidden');
         $('selectorTelefonosContainer').classList.add('hidden');
+        $('avisoEmpresa').classList.add('hidden');
+        $('ocrDebugBox').classList.add('hidden');
+        $('textoOCRCrudo').textContent = '';
         mensajeEditadoManualmente = false;
 
         $('previewBox').classList.remove('hidden');
@@ -451,7 +526,12 @@ Saludos, Myriedesign`;
                 });
 
                 const resultado = await worker.recognize(imagenProcesada);
-                const datos = analizarTextoGuia(resultado.data.text, obtenerTelefonoPropio());
+                const textoCrudo = (resultado.data && resultado.data.text) ? resultado.data.text.trim() : '';
+                if (textoCrudo) {
+                    $('textoOCRCrudo').textContent = textoCrudo;
+                    $('ocrDebugBox').classList.remove('hidden');
+                }
+                const datos = analizarTextoGuia(textoCrudo, obtenerTelefonoPropio());
 
                 aplicarDatosDetectados(datos);
                 actualizarProgresoOCR('✅ ¡Guía leída con éxito!', 100);
@@ -471,7 +551,12 @@ Saludos, Myriedesign`;
     }
 
     function aplicarDatosDetectados(datos) {
-        $('empresa').value = datos.empresa;
+        if (datos.empresaDetectada) {
+            $('empresa').value = datos.empresa;
+            $('avisoEmpresa').classList.add('hidden');
+        } else {
+            $('avisoEmpresa').classList.remove('hidden');
+        }
 
         if (datos.numeroGuia) {
             $('numeroGuia').value = datos.numeroGuia;
@@ -653,6 +738,9 @@ Saludos, Myriedesign`;
         $('previewBox').classList.add('hidden');
         $('selectorRapidoContainer').classList.add('hidden');
         $('selectorTelefonosContainer').classList.add('hidden');
+        $('avisoEmpresa').classList.add('hidden');
+        $('ocrDebugBox').classList.add('hidden');
+        $('textoOCRCrudo').textContent = '';
         actualizarVistaPreviaMensaje(true);
         mostrarToast('✨ Listo para la siguiente guía.');
     }
@@ -872,7 +960,10 @@ Saludos, Myriedesign`;
 
         ['empresa', 'nombreCliente', 'numeroGuia'].forEach((id) => {
             $(id).addEventListener('input', () => actualizarVistaPreviaMensaje());
-            $(id).addEventListener('change', () => actualizarVistaPreviaMensaje());
+            $(id).addEventListener('change', () => {
+                if (id === 'empresa') $('avisoEmpresa').classList.add('hidden');
+                actualizarVistaPreviaMensaje();
+            });
         });
 
         $('mensajePreview').addEventListener('input', () => {
