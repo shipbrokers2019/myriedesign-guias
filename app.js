@@ -1,0 +1,887 @@
+// Lógica principal de Despacho Rápido - Myriedesign
+(function (root) {
+    'use strict';
+
+    const STORAGE_KEYS = {
+        HISTORIAL: 'myriedesign_historial_v1',
+        PLANTILLA: 'myriedesign_plantilla_v1',
+        TELEFONO_PROPIO: 'myriedesign_telefono_propio_v1'
+    };
+
+    const PLANTILLA_DEFAULT =
+`Hola Sr./Sra. {{nombre}}, 👋
+
+Su pedido ya fue enviado por la empresa *{{empresa}}* 📦.{{bloque_guia}}
+
+Gracias por su compra! 🙏
+
+Recuerde que es importante darle los cuidados adecuados a sus piezas:
+❤️ Mantener limpias y secas.
+❤️ Alejar de químicos (alcohol, perfumes, cremas, jabones).
+❤️ Colocar cuando la piel esté seca.
+❤️ No mojar ni usar en playa o piscinas.
+❤️ Evitar hacer ejercicios con ellas.
+
+De esta manera extenderá la vida útil y brillo de sus piezas ✨✨
+
+Saludos, Myriedesign`;
+
+    const PALABRAS_EXCLUIDAS = [
+        'REM', 'REMITENTE', 'TRACKING', 'ORIGEN', 'PESO', 'KG', 'BS.', 'BOLIVARES',
+        'COBRO EN DESTINO', 'RETIRAR POR OFICINA', 'ENVIO', 'GUIA', 'CUPON',
+        'AV.', 'AVENIDA', 'CALLE', 'URB', 'URBANIZACION', 'SECTOR', 'EDIF', 'EDIFICIO',
+        'LOCAL', 'PISO', 'APTO', 'CONJUNTO', 'RESIDENCIAS', 'CENTRO COMERCIAL', 'C.C.',
+        'ESTADO', 'PARROQUIA', 'MUNICIPI', 'DIRECCION', 'AGENCIA', 'OFICINA', 'SUCURSAL',
+        'FECHA', 'HORA', 'CONTENIDO', 'VALOR', 'SEGURO', 'TOTAL', 'SUBTOTAL', 'IVA',
+        'RIF', 'NIT', 'FACTURA', 'CONTROL', 'TARIFA', 'FLETE', 'BULTOS', 'PIEZAS',
+        'MRW', 'TEALCA', 'ZOOM', 'LAE', 'MYRIEDESIGN', 'MYRIED',
+        'ACARIGUA', 'BARQUISIMETO', 'LECHERIA', 'CARACAS', 'VALENCIA', 'MARACAIBO',
+        'MARACAY', 'BARCELONA', 'PUERTO LA CRUZ', 'MATURIN', 'CUMANA', 'MERIDA',
+        'SAN CRISTOBAL', 'PUERTO ORDAZ', 'CIUDAD BOLIVAR', 'VALERA', 'CORO',
+        'PUNTO FIJO', 'PORLAMAR', 'ANZOATEGUI', 'MIRANDA', 'CARABOBO', 'ZULIA',
+        'LARA', 'ARAGUA', 'BOLIVAR', 'TACHIRA', 'SUCRE', 'MONAGAS', 'FALCON',
+        'PORTUGUESA', 'TRUJILLO', 'BARINAS', 'GUARICO', 'APURE', 'YARACUY',
+        'NUEVA ESPARTA', 'VARGAS', 'LA GUAIRA', 'DISTRITO CAPITAL'
+    ];
+
+    const CONECTORES_MINUSCULA = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e', 'da', 'do', 'dos', 'van', 'von']);
+
+    // --- Funciones puras (exportables para pruebas) ---
+
+    function quitarAcentos(str) {
+        return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+
+    function formatearNombre(nombre) {
+        const limpio = String(nombre || '').trim().replace(/\s+/g, ' ');
+        if (!limpio) return '';
+        return limpio
+            .toLowerCase()
+            .split(' ')
+            .map((palabra, idx) => {
+                if (idx > 0 && CONECTORES_MINUSCULA.has(palabra)) return palabra;
+                return palabra.charAt(0).toUpperCase() + palabra.slice(1);
+            })
+            .join(' ');
+    }
+
+    function normalizarTelefonoLocal(valor) {
+        let digitos = String(valor || '').replace(/\D/g, '');
+        if (!digitos) return '';
+        if (digitos.startsWith('58') && digitos.length === 12) {
+            digitos = digitos.slice(2);
+        }
+        if (digitos.startsWith('0') && digitos.length === 11) {
+            digitos = digitos.slice(1);
+        }
+        return digitos;
+    }
+
+    function normalizarTelefonoWhatsApp(valor) {
+        let digitos = String(valor || '').replace(/\D/g, '');
+        if (!digitos) return '';
+        if (digitos.startsWith('00')) digitos = digitos.slice(2);
+        if (digitos.startsWith('0') && digitos.length === 11) {
+            digitos = '58' + digitos.slice(1);
+        } else if (digitos.length === 10 && /^(414|424|412|416|426|2\d{2})/.test(digitos)) {
+            digitos = '58' + digitos;
+        }
+        if (digitos.length < 10 || digitos.length > 15) return '';
+        return digitos;
+    }
+
+    function extraerTelefonos(texto, telefonoPropio) {
+        const regex = /(?:\+?58[\s\-./]*)?0?(414|424|412|416|426)(?:[\s\-./]*\d){7}/g;
+        const encontrados = [];
+        let match;
+        while ((match = regex.exec(texto)) !== null) {
+            const soloDigitos = match[0].replace(/\D/g, '');
+            const local10 = soloDigitos.slice(-10);
+            if (local10.length === 10 && !encontrados.includes(local10)) {
+                encontrados.push(local10);
+            }
+        }
+
+        const propioNorm = normalizarTelefonoLocal(telefonoPropio);
+        if (propioNorm && encontrados.length > 1) {
+            const filtrados = encontrados.filter(t => t !== propioNorm);
+            if (filtrados.length > 0) return filtrados;
+        }
+        return encontrados;
+    }
+
+    function extraerNumeroGuia(texto, telefonosDetectados) {
+        const lineas = String(texto || '').split('\n').map(l => l.trim()).filter(Boolean);
+        const setTelefonos = new Set((telefonosDetectados || []).map(t => t.replace(/\D/g, '')));
+        const patrones = [
+            /(?:(?:NRO\.?|NUM\.?|N[°ºO.]?)\s*(?:DE\s*)?)?(?:GU[IÍ]A|TRACKING|CUP[OÓ]N|ENV[IÍ]O|ORDEN|REFERENCIA)(?:\s*(?:NRO\.?|NUM\.?|N[°ºO.]?))?\s*[:#\-]?\s*([A-Z0-9\-]{6,20})/i,
+            /(?:TRACKING|GU[IÍ]A)\s+([0-9]{7,18})/i
+        ];
+
+        for (let i = 0; i < lineas.length; i++) {
+            const linea = lineas[i];
+            for (const patron of patrones) {
+                const m = linea.match(patron);
+                if (m && m[1]) {
+                    const candidato = m[1].replace(/^[-]+|[-]+$/g, '');
+                    const soloDig = candidato.replace(/\D/g, '');
+                    if (soloDig.length >= 6 && !setTelefonos.has(soloDig.slice(-10))) {
+                        return candidato.toUpperCase();
+                    }
+                }
+            }
+            // Si la etiqueta está sola en la línea y el código en la línea siguiente
+            if (/^(?:N[°ºO.]?\s*DE\s*)?(?:GU[IÍ]A|TRACKING|CUP[OÓ]N)\s*[:#\-]?$/i.test(linea) && lineas[i + 1]) {
+                const sig = lineas[i + 1].trim().match(/^([A-Z0-9\-]{6,20})$/i);
+                if (sig && sig[1]) {
+                    const soloDig = sig[1].replace(/\D/g, '');
+                    if (soloDig.length >= 6 && !setTelefonos.has(soloDig.slice(-10))) {
+                        return sig[1].toUpperCase();
+                    }
+                }
+            }
+        }
+        return '';
+    }
+
+    function limpiarLineaNombre(lineaSinAcentos) {
+        let limpio = lineaSinAcentos
+            .replace(/DESTINATARIO\s*:?|DEST\s*:|DESTINATARIO|NOMBRE\s*:?|CLIENTE\s*:?|RECIBE\s*:?/g, '')
+            .replace(/\bDEST\b/g, '')
+            .replace(/[VEJG]-?\s*\d{6,}/g, '')
+            .replace(/TLF.*|TEL.*|TIF.*|CEL.*/g, '')
+            .replace(/(?:\+?58[\s\-./]*)?0?(?:414|424|412|416|426)(?:[\s\-./]*\d){7}/g, '')
+            .replace(/[:\-_\\/|*#]+/g, ' ')
+            .replace(/\s+\d+$/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        return limpio;
+    }
+
+    function esLineaExcluida(lineaSinAcentos) {
+        if (lineaSinAcentos.length < 4 || /^\d+$/.test(lineaSinAcentos)) return true;
+        return PALABRAS_EXCLUIDAS.some(p => {
+            if (p.length <= 3 && !p.includes('.')) {
+                return new RegExp(`\\b${p}\\b`).test(lineaSinAcentos);
+            }
+            return lineaSinAcentos.includes(p);
+        });
+    }
+
+    function analizarTextoGuia(texto, telefonoPropio) {
+        const textoStr = String(texto || '');
+        const textoMayus = quitarAcentos(textoStr).toUpperCase();
+        const lineas = textoStr.split('\n').map(l => l.trim()).filter(l => l.length > 2);
+
+        // 1. Empresa
+        let empresa = 'MRW';
+        if (textoMayus.includes('TEALCA')) empresa = 'TEALCA';
+        else if (textoMayus.includes('ZOOM')) empresa = 'ZOOM';
+        else if (/\bLAE\b/.test(textoMayus)) empresa = 'LAE';
+
+        // 2. Teléfonos
+        const telefonos = extraerTelefonos(textoMayus, telefonoPropio);
+        const telefonoPrincipal = telefonos.length > 0 ? telefonos[telefonos.length - 1] : '';
+
+        // 3. Número de guía
+        const numeroGuia = extraerNumeroGuia(textoStr, telefonos);
+
+        // 4. Nombres de destinatario (con soporte multi-línea tras etiqueta DESTINATARIO)
+        const candidatosPrioritarios = [];
+        const clientesDetectados = [];
+        let esperarNombreEnSiguienteLinea = false;
+
+        for (let i = 0; i < lineas.length; i++) {
+            const lUp = quitarAcentos(lineas[i]).toUpperCase();
+            const tieneEtiqueta = /DESTINATARIO|DEST\s*:|^DEST\b|NOMBRE|RECIBE/.test(lUp);
+
+            if (tieneEtiqueta) {
+                const limpio = limpiarLineaNombre(lUp);
+                if (limpio.length > 3 && /[A-Z]{3,}/.test(limpio) && !esLineaExcluida(limpio)) {
+                    const formateado = formatearNombre(limpio);
+                    candidatosPrioritarios.push(formateado);
+                    clientesDetectados.push(formateado);
+                    esperarNombreEnSiguienteLinea = false;
+                } else {
+                    // La etiqueta estaba sola (ej: "DESTINATARIO:"), el nombre viene en la próxima línea
+                    esperarNombreEnSiguienteLinea = true;
+                }
+                continue;
+            }
+
+            if (esLineaExcluida(lUp)) {
+                esperarNombreEnSiguienteLinea = false;
+                continue;
+            }
+
+            const limpio = limpiarLineaNombre(lUp);
+            if (limpio.length > 3 && /[A-Z]{3,}/.test(limpio) && !/^\d+$/.test(limpio.replace(/\s/g, '')) && !esLineaExcluida(limpio)) {
+                const formateado = formatearNombre(limpio);
+                clientesDetectados.push(formateado);
+                if (esperarNombreEnSiguienteLinea) {
+                    candidatosPrioritarios.push(formateado);
+                    esperarNombreEnSiguienteLinea = false;
+                }
+            } else {
+                esperarNombreEnSiguienteLinea = false;
+            }
+        }
+
+        const nombresUnicos = [...new Set(
+            candidatosPrioritarios.length > 0 ? candidatosPrioritarios : clientesDetectados
+        )];
+
+        return {
+            empresa,
+            telefonoPrincipal,
+            telefonos,
+            numeroGuia,
+            nombrePrincipal: nombresUnicos[0] || '',
+            nombresSugeridos: nombresUnicos
+        };
+    }
+
+    function construirMensajeWhatsApp({ nombre, empresa, numeroGuia, plantilla }) {
+        const tpl = (plantilla && plantilla.trim()) ? plantilla : PLANTILLA_DEFAULT;
+        const nombreFinal = formatearNombre(nombre) || 'Cliente';
+        const guiaLimpia = String(numeroGuia || '').trim();
+        const bloqueGuia = guiaLimpia ? `\nN° de guía: *${guiaLimpia}*` : '';
+
+        return tpl
+            .replace(/\{\{nombre\}\}/g, nombreFinal)
+            .replace(/\{\{empresa\}\}/g, empresa || 'MRW')
+            .replace(/\{\{guia\}\}/g, guiaLimpia)
+            .replace(/\{\{bloque_guia\}\}/g, bloqueGuia);
+    }
+
+    // Exportar para Node (pruebas automatizadas)
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = {
+            PLANTILLA_DEFAULT,
+            formatearNombre,
+            normalizarTelefonoLocal,
+            normalizarTelefonoWhatsApp,
+            extraerTelefonos,
+            extraerNumeroGuia,
+            analizarTextoGuia,
+            construirMensajeWhatsApp
+        };
+        return;
+    }
+
+    // --- Lógica de interfaz en el navegador ---
+
+    let archivoSeleccionado = null;
+    let urlImagenActual = '';
+    let ocrWorker = null;
+    let avisoInstalar = null;
+    let mensajeEditadoManualmente = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function mostrarToast(texto, tipo = 'info') {
+        const contenedor = $('toastContainer');
+        if (!contenedor) return;
+        const toast = document.createElement('div');
+        toast.className = `toast ${tipo === 'error' ? 'toast-error' : tipo === 'success' ? 'toast-success' : ''}`;
+        toast.textContent = texto;
+        contenedor.appendChild(toast);
+        setTimeout(() => {
+            toast.remove();
+        }, 3200);
+    }
+
+    function obtenerPlantillaGuardada() {
+        return localStorage.getItem(STORAGE_KEYS.PLANTILLA) || PLANTILLA_DEFAULT;
+    }
+
+    function obtenerTelefonoPropio() {
+        return localStorage.getItem(STORAGE_KEYS.TELEFONO_PROPIO) || '';
+    }
+
+    function actualizarVistaPreviaMensaje(forzar = false) {
+        if (mensajeEditadoManualmente && !forzar) return;
+        const area = $('mensajePreview');
+        if (!area) return;
+        area.value = construirMensajeWhatsApp({
+            nombre: $('nombreCliente').value,
+            empresa: $('empresa').value,
+            numeroGuia: $('numeroGuia').value,
+            plantilla: obtenerPlantillaGuardada()
+        });
+    }
+
+    // Preprocesamiento en Canvas: redimensiona + escala de grises + mejora de contraste
+    function preprocesarImagenParaOCR(dataUrl) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+                const maxAncho = 1600;
+                let ancho = img.naturalWidth || img.width;
+                let alto = img.naturalHeight || img.height;
+
+                if (ancho > maxAncho) {
+                    const escala = maxAncho / ancho;
+                    ancho = Math.round(ancho * escala);
+                    alto = Math.round(alto * escala);
+                }
+
+                const canvas = document.createElement('canvas');
+                canvas.width = ancho;
+                canvas.height = alto;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(img, 0, 0, ancho, alto);
+
+                const imgData = ctx.getImageData(0, 0, ancho, alto);
+                const datos = imgData.data;
+                const contraste = 1.4; // Mejora contraste en papel térmico
+                const intercepcion = 128 * (1 - contraste);
+
+                for (let i = 0; i < datos.length; i += 4) {
+                    const gris = 0.299 * datos[i] + 0.587 * datos[i + 1] + 0.114 * datos[i + 2];
+                    const ajustado = Math.max(0, Math.min(255, gris * contraste + intercepcion));
+                    datos[i] = ajustado;
+                    datos[i + 1] = ajustado;
+                    datos[i + 2] = ajustado;
+                }
+
+                ctx.putImageData(imgData, 0, 0);
+                resolve(canvas.toDataURL('image/jpeg', 0.92));
+            };
+            img.onerror = () => reject(new Error('No se pudo cargar la imagen para procesarla.'));
+            img.src = dataUrl;
+        });
+    }
+
+    async function obtenerWorkerOCR(onProgress) {
+        if (typeof Tesseract === 'undefined') {
+            throw new Error('El motor OCR no está disponible sin conexión en la primera carga.');
+        }
+        if (!ocrWorker) {
+            ocrWorker = await Tesseract.createWorker('spa', 1, {
+                logger: (m) => {
+                    if (onProgress) onProgress(m);
+                }
+            });
+        }
+        return ocrWorker;
+    }
+
+    function actualizarProgresoOCR(texto, porcentaje) {
+        const estado = $('estadoLectura');
+        const barra = $('progresoOCR');
+        const track = $('progresoTrack');
+        if (estado) estado.textContent = texto;
+        if (barra && track) {
+            if (typeof porcentaje === 'number') {
+                track.classList.remove('hidden');
+                barra.style.width = `${Math.max(5, Math.min(100, porcentaje))}%`;
+            } else {
+                track.classList.add('hidden');
+                barra.style.width = '0%';
+            }
+        }
+    }
+
+    async function procesarGuiaInteligente(event) {
+        let archivo = event.target.files && event.target.files[0];
+        if (!archivo) return;
+
+        $('telefonoCliente').value = '';
+        $('nombreCliente').value = '';
+        $('numeroGuia').value = '';
+        $('selectorRapidoContainer').classList.add('hidden');
+        $('selectorTelefonosContainer').classList.add('hidden');
+        mensajeEditadoManualmente = false;
+
+        $('previewBox').classList.remove('hidden');
+        actualizarProgresoOCR('🔄 Preparando imagen...', 10);
+
+        const esHeic = archivo.name.toLowerCase().endsWith('.heic') ||
+            archivo.name.toLowerCase().endsWith('.heif') ||
+            archivo.type === 'image/heic' ||
+            archivo.type === 'image/heif';
+
+        if (esHeic) {
+            if (typeof heic2any === 'undefined') {
+                actualizarProgresoOCR('⚠️ No se pudo cargar el conversor HEIC (revisa tu conexión).', null);
+                mostrarToast('No se pudo convertir la foto HEIC sin conexión.', 'error');
+                return;
+            }
+            try {
+                actualizarProgresoOCR('🔄 Convirtiendo foto de iPhone...', 20);
+                const resultadoHeic = await heic2any({
+                    blob: archivo,
+                    toType: 'image/jpeg',
+                    quality: 0.85
+                });
+                const blobFinal = Array.isArray(resultadoHeic) ? resultadoHeic[0] : resultadoHeic;
+                archivo = new File(
+                    [blobFinal],
+                    archivo.name.replace(/\.[^/.]+$/, '.jpg'),
+                    { type: 'image/jpeg' }
+                );
+            } catch (e) {
+                console.error('Error convirtiendo HEIC:', e);
+                actualizarProgresoOCR('⚠️ Error al convertir la foto HEIC.', null);
+                mostrarToast('No se pudo convertir esta foto HEIC. Intenta con otra captura.', 'error');
+                return;
+            }
+        }
+
+        archivoSeleccionado = archivo;
+
+        const lector = new FileReader();
+        lector.onload = async function (e) {
+            urlImagenActual = e.target.result;
+            $('imagenPrevia').src = urlImagenActual;
+            $('imagenModal').src = urlImagenActual;
+
+            try {
+                actualizarProgresoOCR('✨ Optimizando contraste...', 30);
+                const imagenProcesada = await preprocesarImagenParaOCR(urlImagenActual);
+
+                actualizarProgresoOCR('🔍 Leyendo guía con IA...', 40);
+                const worker = await obtenerWorkerOCR((m) => {
+                    if (m.status === 'recognizing text') {
+                        const porc = Math.round(40 + m.progress * 55);
+                        actualizarProgresoOCR(`🔍 Leyendo texto... ${Math.round(m.progress * 100)}%`, porc);
+                    }
+                });
+
+                const resultado = await worker.recognize(imagenProcesada);
+                const datos = analizarTextoGuia(resultado.data.text, obtenerTelefonoPropio());
+
+                aplicarDatosDetectados(datos);
+                actualizarProgresoOCR('✅ ¡Guía leída con éxito!', 100);
+                setTimeout(() => actualizarProgresoOCR('✅ ¡Guía leída con éxito!', null), 800);
+            } catch (error) {
+                console.error('Error en OCR:', error);
+                // Reiniciar worker si se corrompió
+                if (ocrWorker) {
+                    try { await ocrWorker.terminate(); } catch (_) {}
+                    ocrWorker = null;
+                }
+                actualizarProgresoOCR('⚠️ No se pudo leer la guía. Puedes llenar o dictar los datos.', null);
+                mostrarToast('Error leyendo la imagen. Revisa la iluminación o dicta los datos.', 'error');
+            }
+        };
+        lector.readAsDataURL(archivo);
+    }
+
+    function aplicarDatosDetectados(datos) {
+        $('empresa').value = datos.empresa;
+
+        if (datos.numeroGuia) {
+            $('numeroGuia').value = datos.numeroGuia;
+        }
+
+        if (datos.telefonoPrincipal) {
+            $('telefonoCliente').value = datos.telefonoPrincipal;
+        }
+
+        const selectTlf = $('listaTelefonos');
+        if (datos.telefonos.length > 1) {
+            selectTlf.innerHTML = '<option value="">-- Selecciona el teléfono correcto --</option>';
+            datos.telefonos.forEach((tlf) => {
+                const opt = document.createElement('option');
+                opt.value = tlf;
+                opt.textContent = `0${tlf.slice(0, 3)}-${tlf.slice(3, 6)}-${tlf.slice(6)}`;
+                selectTlf.appendChild(opt);
+            });
+            $('selectorTelefonosContainer').classList.remove('hidden');
+        } else {
+            $('selectorTelefonosContainer').classList.add('hidden');
+        }
+
+        if (datos.nombresSugeridos.length > 0) {
+            $('nombreCliente').value = datos.nombrePrincipal;
+            const selectSug = $('listaSugerencias');
+            selectSug.innerHTML = '<option value="">-- Selecciona el destinatario correcto --</option>';
+            datos.nombresSugeridos.forEach((op) => {
+                const opt = document.createElement('option');
+                opt.value = op;
+                opt.textContent = op;
+                selectSug.appendChild(opt);
+            });
+            $('selectorRapidoContainer').classList.remove('hidden');
+        } else {
+            $('selectorRapidoContainer').classList.add('hidden');
+        }
+
+        actualizarVistaPreviaMensaje(true);
+    }
+
+    function seleccionarSugerencia(select) {
+        if (select.value) {
+            $('nombreCliente').value = select.value;
+            actualizarVistaPreviaMensaje();
+        }
+    }
+
+    function seleccionarTelefono(select) {
+        if (select.value) {
+            $('telefonoCliente').value = select.value;
+        }
+    }
+
+    // Dictado por voz con indicador visual en el botón
+    function dictarVoz(idCampo, boton) {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            mostrarToast('Tu navegador no soporta dictado por voz.', 'error');
+            return;
+        }
+
+        const reconocimiento = new SpeechRecognition();
+        reconocimiento.lang = 'es-VE';
+        reconocimiento.interimResults = false;
+        reconocimiento.maxAlternatives = 1;
+
+        const inputDestino = $(idCampo);
+        const textoBtnOriginal = boton ? boton.textContent : '🎤';
+
+        if (boton) {
+            boton.classList.add('recording');
+            boton.textContent = '🔴';
+        }
+        mostrarToast('🎤 Escuchando... habla ahora');
+
+        const restaurarBoton = () => {
+            if (boton) {
+                boton.classList.remove('recording');
+                boton.textContent = textoBtnOriginal;
+            }
+        };
+
+        reconocimiento.onresult = function (event) {
+            let textoDictado = event.results[0][0].transcript;
+            if (idCampo === 'telefonoCliente') {
+                textoDictado = normalizarTelefonoLocal(textoDictado);
+            } else if (idCampo === 'nombreCliente') {
+                textoDictado = formatearNombre(textoDictado);
+            } else {
+                textoDictado = textoDictado.toUpperCase().replace(/\s+/g, '');
+            }
+            inputDestino.value = textoDictado;
+            actualizarVistaPreviaMensaje();
+            restaurarBoton();
+        };
+
+        reconocimiento.onerror = function (event) {
+            console.error('Error de voz:', event.error);
+            restaurarBoton();
+            mostrarToast('No se pudo reconocer la voz. Intenta de nuevo.', 'error');
+        };
+
+        reconocimiento.onend = restaurarBoton;
+        reconocimiento.start();
+    }
+
+    function obtenerDatosFormulario() {
+        const empresa = $('empresa').value;
+        const nombre = formatearNombre($('nombreCliente').value) || 'Cliente';
+        const numeroGuia = $('numeroGuia').value.trim();
+        const telefonoRaw = $('telefonoCliente').value.trim();
+        const telefonoWA = normalizarTelefonoWhatsApp(telefonoRaw);
+        const mensaje = $('mensajePreview').value.trim() || construirMensajeWhatsApp({
+            nombre,
+            empresa,
+            numeroGuia,
+            plantilla: obtenerPlantillaGuardada()
+        });
+
+        return { empresa, nombre, numeroGuia, telefonoRaw, telefonoWA, mensaje };
+    }
+
+    function enviarWhatsApp() {
+        const datos = obtenerDatosFormulario();
+        if (!datos.telefonoWA) {
+            mostrarToast('Verifica el teléfono del destinatario (mínimo 10 dígitos).', 'error');
+            $('telefonoCliente').focus();
+            return;
+        }
+
+        registrarEnHistorial(datos);
+        const urlWhatsApp = `https://wa.me/${datos.telefonoWA}?text=${encodeURIComponent(datos.mensaje)}`;
+        window.open(urlWhatsApp, '_blank');
+    }
+
+    async function compartirFotoYMensaje() {
+        const datos = obtenerDatosFormulario();
+        if (navigator.share) {
+            const shareData = { text: datos.mensaje };
+            if (archivoSeleccionado && navigator.canShare && navigator.canShare({ files: [archivoSeleccionado] })) {
+                shareData.files = [archivoSeleccionado];
+            }
+            try {
+                await navigator.share(shareData);
+                if (datos.telefonoWA) registrarEnHistorial(datos);
+                mostrarToast('✅ Compartido correctamente.', 'success');
+                return;
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                console.warn('Web Share falló, copiando texto:', err);
+            }
+        }
+        await copiarMensaje();
+    }
+
+    async function copiarMensaje() {
+        const { mensaje } = obtenerDatosFormulario();
+        try {
+            await navigator.clipboard.writeText(mensaje);
+            mostrarToast('📋 Mensaje copiado al portapapeles.', 'success');
+        } catch (_) {
+            const area = $('mensajePreview');
+            area.select();
+            document.execCommand('copy');
+            mostrarToast('📋 Mensaje copiado.', 'success');
+        }
+    }
+
+    function nuevaGuia() {
+        archivoSeleccionado = null;
+        urlImagenActual = '';
+        mensajeEditadoManualmente = false;
+        $('fotoCamara').value = '';
+        $('fotoGaleria').value = '';
+        $('nombreCliente').value = '';
+        $('telefonoCliente').value = '';
+        $('numeroGuia').value = '';
+        $('previewBox').classList.add('hidden');
+        $('selectorRapidoContainer').classList.add('hidden');
+        $('selectorTelefonosContainer').classList.add('hidden');
+        actualizarVistaPreviaMensaje(true);
+        mostrarToast('✨ Listo para la siguiente guía.');
+    }
+
+    // --- Historial de despachos del día ---
+
+    function cargarHistorial() {
+        try {
+            const crudo = localStorage.getItem(STORAGE_KEYS.HISTORIAL);
+            const lista = crudo ? JSON.parse(crudo) : [];
+            const hoy = new Date().toLocaleDateString('es-VE');
+            return lista.filter((item) => item.fecha === hoy);
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function guardarHistorial(lista) {
+        try {
+            localStorage.setItem(STORAGE_KEYS.HISTORIAL, JSON.stringify(lista.slice(0, 50)));
+        } catch (_) {}
+    }
+
+    function registrarEnHistorial(datos) {
+        const lista = cargarHistorial();
+        const ahora = new Date();
+        const entrada = {
+            id: Date.now(),
+            fecha: ahora.toLocaleDateString('es-VE'),
+            hora: ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }),
+            empresa: datos.empresa,
+            nombre: datos.nombre,
+            telefonoWA: datos.telefonoWA,
+            numeroGuia: datos.numeroGuia,
+            mensaje: datos.mensaje
+        };
+        // Evitar duplicado inmediato si se reenvía al mismo cliente+teléfono
+        const filtrada = lista.filter((item) => !(item.telefonoWA === entrada.telefonoWA && item.nombre === entrada.nombre));
+        filtrada.unshift(entrada);
+        guardarHistorial(filtrada);
+        renderizarHistorial();
+    }
+
+    function eliminarDeHistorial(id) {
+        const lista = cargarHistorial().filter((item) => item.id !== id);
+        guardarHistorial(lista);
+        renderizarHistorial();
+    }
+
+    function limpiarHistorial() {
+        localStorage.removeItem(STORAGE_KEYS.HISTORIAL);
+        renderizarHistorial();
+        mostrarToast('Historial del día limpiado.');
+    }
+
+    function renderizarHistorial() {
+        const lista = cargarHistorial();
+        const ul = $('listaHistorial');
+        const badge = $('contadorHistorial');
+        const btnLimpiar = $('btnLimpiarHistorial');
+
+        badge.textContent = String(lista.length);
+        btnLimpiar.classList.toggle('hidden', lista.length === 0);
+        ul.innerHTML = '';
+
+        if (lista.length === 0) {
+            ul.innerHTML = '<li class="empty-state">Aún no has enviado notificaciones hoy.</li>';
+            return;
+        }
+
+        lista.forEach((item) => {
+            const li = document.createElement('li');
+            li.className = 'history-item';
+
+            const info = document.createElement('div');
+            info.className = 'history-info';
+
+            const nombreEl = document.createElement('div');
+            nombreEl.className = 'history-name';
+            nombreEl.textContent = item.nombre;
+
+            const metaEl = document.createElement('div');
+            metaEl.className = 'history-meta';
+            const guiaTxt = item.numeroGuia ? ` · Guía ${item.numeroGuia}` : '';
+            metaEl.textContent = `${item.empresa} · ${item.hora}${guiaTxt}`;
+
+            info.appendChild(nombreEl);
+            info.appendChild(metaEl);
+
+            const acciones = document.createElement('div');
+            acciones.className = 'history-actions';
+
+            const btnReenviar = document.createElement('button');
+            btnReenviar.type = 'button';
+            btnReenviar.className = 'btn-mini';
+            btnReenviar.title = 'Abrir WhatsApp de nuevo';
+            btnReenviar.textContent = '💬';
+            btnReenviar.onclick = () => {
+                window.open(`https://wa.me/${item.telefonoWA}?text=${encodeURIComponent(item.mensaje)}`, '_blank');
+            };
+
+            const btnBorrar = document.createElement('button');
+            btnBorrar.type = 'button';
+            btnBorrar.className = 'btn-mini';
+            btnBorrar.title = 'Quitar del historial';
+            btnBorrar.textContent = '🗑️';
+            btnBorrar.onclick = () => eliminarDeHistorial(item.id);
+
+            acciones.appendChild(btnReenviar);
+            acciones.appendChild(btnBorrar);
+
+            li.appendChild(info);
+            li.appendChild(acciones);
+            ul.appendChild(li);
+        });
+    }
+
+    // --- Ajustes (teléfono propio + plantilla) ---
+
+    function cargarAjustes() {
+        $('telefonoPropio').value = obtenerTelefonoPropio();
+        $('plantillaMensaje').value = obtenerPlantillaGuardada();
+    }
+
+    function guardarAjustes() {
+        const propio = normalizarTelefonoLocal($('telefonoPropio').value);
+        $('telefonoPropio').value = propio;
+        localStorage.setItem(STORAGE_KEYS.TELEFONO_PROPIO, propio);
+
+        const plantilla = $('plantillaMensaje').value.trim() || PLANTILLA_DEFAULT;
+        localStorage.setItem(STORAGE_KEYS.PLANTILLA, plantilla);
+
+        mensajeEditadoManualmente = false;
+        actualizarVistaPreviaMensaje(true);
+        mostrarToast('✅ Ajustes guardados.', 'success');
+    }
+
+    function restaurarPlantilla() {
+        $('plantillaMensaje').value = PLANTILLA_DEFAULT;
+        localStorage.removeItem(STORAGE_KEYS.PLANTILLA);
+        mensajeEditadoManualmente = false;
+        actualizarVistaPreviaMensaje(true);
+        mostrarToast('Plantilla original restaurada.');
+    }
+
+    // --- Modal imagen ---
+
+    function verImagenCompleta() {
+        if (urlImagenActual) $('modalImagen').classList.remove('hidden');
+    }
+
+    function cerrarImagenCompleta() {
+        $('modalImagen').classList.add('hidden');
+    }
+
+    // --- Inicialización PWA y eventos ---
+
+    function iniciarApp() {
+        cargarAjustes();
+        actualizarVistaPreviaMensaje(true);
+        renderizarHistorial();
+
+        ['empresa', 'nombreCliente', 'numeroGuia'].forEach((id) => {
+            $(id).addEventListener('input', () => actualizarVistaPreviaMensaje());
+            $(id).addEventListener('change', () => actualizarVistaPreviaMensaje());
+        });
+
+        $('mensajePreview').addEventListener('input', () => {
+            mensajeEditadoManualmente = true;
+        });
+
+        $('btnRestablecerMensaje').addEventListener('click', () => {
+            mensajeEditadoManualmente = false;
+            actualizarVistaPreviaMensaje(true);
+        });
+
+        $('btnToggleAjustes').addEventListener('click', () => {
+            const panel = $('panelAjustes');
+            panel.classList.toggle('hidden');
+        });
+
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+        }
+
+        const btnInstalar = $('btnInstalar');
+        const ayudaInstalar = $('ayudaInstalar');
+        const yaInstalada = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            avisoInstalar = e;
+            btnInstalar.hidden = false;
+        });
+
+        btnInstalar.addEventListener('click', async () => {
+            if (!avisoInstalar) return;
+            avisoInstalar.prompt();
+            await avisoInstalar.userChoice;
+            avisoInstalar = null;
+            btnInstalar.hidden = true;
+        });
+
+        window.addEventListener('appinstalled', () => {
+            btnInstalar.hidden = true;
+            ayudaInstalar.hidden = false;
+            ayudaInstalar.textContent = '✅ App instalada. Búscala en tu lista de aplicaciones.';
+        });
+
+        const esIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+        if (esIOS && !yaInstalada) {
+            ayudaInstalar.hidden = false;
+            ayudaInstalar.textContent = 'Para instalar en iPhone: toca Compartir (cuadro con flecha arriba) → "Agregar a pantalla de inicio".';
+        }
+    }
+
+    // Exponer handlers usados desde el HTML
+    root.procesarGuiaInteligente = procesarGuiaInteligente;
+    root.seleccionarSugerencia = seleccionarSugerencia;
+    root.seleccionarTelefono = seleccionarTelefono;
+    root.dictarVoz = dictarVoz;
+    root.verImagenCompleta = verImagenCompleta;
+    root.cerrarImagenCompleta = cerrarImagenCompleta;
+    root.enviarWhatsApp = enviarWhatsApp;
+    root.compartirFotoYMensaje = compartirFotoYMensaje;
+    root.copiarMensaje = copiarMensaje;
+    root.nuevaGuia = nuevaGuia;
+    root.guardarAjustes = guardarAjustes;
+    root.restaurarPlantilla = restaurarPlantilla;
+    root.limpiarHistorial = limpiarHistorial;
+
+    document.addEventListener('DOMContentLoaded', iniciarApp);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -12,372 +12,180 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Myriedesign">
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Tesseract.js para IA de lectura -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/4.0.2/tesseract.min.js"></script>
-    <!-- HEIC 2 Any para convertir fotos de iPhone automáticamente -->
-    <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
+    <!-- Estilos locales (funcionan sin conexión) -->
+    <link rel="stylesheet" href="styles.css">
+    <!-- Tesseract.js v5 para OCR -->
+    <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <!-- HEIC2Any para convertir fotos de iPhone automáticamente -->
+    <script defer src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
+    <!-- Lógica de la app -->
+    <script defer src="app.js"></script>
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen pb-12">
+<body>
 
-    <div class="max-w-md mx-auto p-4">
+    <div class="app-container">
         <!-- Header -->
-        <header class="text-center my-6">
-            <h1 class="text-2xl font-bold text-pink-600">✨ Myriedesign ✨</h1>
-            <p class="text-sm text-slate-500">Lector Inteligente de Guías</p>
-            <button id="btnInstalar" hidden class="mt-3 bg-pink-600 text-white text-sm font-semibold px-4 py-2 rounded-xl shadow">📲 Instalar app</button>
-            <p id="ayudaInstalar" hidden class="mt-3 text-xs text-slate-600 bg-pink-50 border border-pink-200 rounded-xl p-3"></p>
+        <header class="app-header">
+            <div class="header-top-row">
+                <h1 class="app-title">✨ Myriedesign ✨</h1>
+                <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
+            </div>
+            <p class="app-subtitle">Lector Inteligente de Guías</p>
+            <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
+            <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
 
-        <!-- Selector de Foto y Escáner -->
-        <div class="bg-gradient-to-br from-pink-500 to-rose-600 p-5 rounded-2xl shadow-md text-white mb-6 text-center">
-            <h2 class="font-bold text-lg mb-1">📸 Foto de la Guía</h2>
-            <p class="text-xs text-pink-100 mb-4">Sube la foto y la IA rellenará los campos automáticamente.</p>
-            
-            <input type="file" id="fotoGuia" accept="image/*,.heic,.HEIC" class="w-full text-sm text-white file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-white file:text-pink-600 hover:file:bg-pink-50 cursor-pointer" onchange="procesarGuiaInteligente(event)">
-            
-            <!-- Vista previa y estado -->
-            <div id="previewBox" class="mt-4 hidden">
-                <img id="imagenPrevia" onclick="verImagenCompleta()" class="max-h-48 mx-auto rounded-xl shadow-lg border-2 border-white/40 object-contain bg-black/30 cursor-pointer" title="Toca para ampliar">
-                <p id="estadoLectura" class="text-xs text-pink-100 mt-2 font-medium">✨ Analizando guía...</p>
+        <!-- Panel de Ajustes (oculto por defecto) -->
+        <section id="panelAjustes" class="card hidden" aria-label="Ajustes">
+            <div class="card-header">
+                <h2 class="card-title">⚙️ Ajustes</h2>
+                <button type="button" class="btn-link-small" onclick="restaurarPlantilla()">Restaurar plantilla</button>
             </div>
-        </div>
+            <div class="form-stack">
+                <div>
+                    <label for="telefonoPropio" class="field-label">Tu teléfono (remitente a excluir)</label>
+                    <input type="tel" id="telefonoPropio" class="input-control input-mono" placeholder="Ej: 4141234567">
+                    <p class="helper-text">Si aparece tu número en la guía, la app lo ignorará para elegir siempre el de la clienta.</p>
+                </div>
+                <div>
+                    <label for="plantillaMensaje" class="field-label">Plantilla de WhatsApp</label>
+                    <textarea id="plantillaMensaje" class="textarea-control"></textarea>
+                    <p class="helper-text">Variables disponibles: <code>{{nombre}}</code>, <code>{{empresa}}</code>, <code>{{bloque_guia}}</code>, <code>{{guia}}</code>.</p>
+                </div>
+                <button type="button" class="btn-secondary" onclick="guardarAjustes()">💾 Guardar ajustes</button>
+            </div>
+        </section>
+
+        <!-- Selector de Foto y Escáner -->
+        <section class="scanner-card">
+            <h2 class="scanner-title">📸 Foto de la Guía</h2>
+            <p class="scanner-desc">Toma la foto o súbela de tu galería y la IA rellenará los datos.</p>
+
+            <div class="upload-actions">
+                <label for="fotoCamara" class="upload-btn">📷 Tomar foto</label>
+                <label for="fotoGaleria" class="upload-btn upload-btn-secondary">🖼️ Galería</label>
+            </div>
+            <input type="file" id="fotoCamara" class="file-input-hidden" accept="image/*" capture="environment" onchange="procesarGuiaInteligente(event)">
+            <input type="file" id="fotoGaleria" class="file-input-hidden" accept="image/*,.heic,.HEIC,.heif,.HEIF" onchange="procesarGuiaInteligente(event)">
+
+            <!-- Vista previa y estado -->
+            <div id="previewBox" class="preview-box hidden">
+                <img id="imagenPrevia" class="preview-img" onclick="verImagenCompleta()" alt="Vista previa de la guía" title="Toca para ampliar">
+                <p id="estadoLectura" class="ocr-status">✨ Analizando guía...</p>
+                <div id="progresoTrack" class="progress-track hidden">
+                    <div id="progresoOCR" class="progress-fill"></div>
+                </div>
+            </div>
+        </section>
 
         <!-- Formulario Automatizado con Corrección por Voz y Texto -->
-        <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 mb-6 space-y-4">
-            <h2 class="font-semibold text-slate-700 flex justify-between items-center">
-                📝 <span>Datos de Destino</span>
-                <span class="text-[10px] bg-emerald-100 text-emerald-600 px-2 py-0.5 rounded-full font-bold">Auto-relleno IA</span>
-            </h2>
-
-            <div>
-                <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Empresa / Courier</label>
-                <select id="empresa" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-pink-500 font-medium">
-                    <option value="MRW">MRW</option>
-                    <option value="TEALCA">TEALCA</option>
-                    <option value="ZOOM">ZOOM</option>
-                    <option value="LAE">LAE</option>
-                </select>
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">📝 Datos de Destino</h2>
+                <span class="badge-ai">Auto-relleno IA</span>
             </div>
 
-            <!-- Ventana / Selector rápido rosado -->
-            <div id="selectorRapidoContainer" class="hidden bg-pink-50 border border-pink-200 p-3 rounded-xl">
-                <label class="block text-xs font-bold text-pink-600 uppercase mb-1">👆 Opciones detectadas en la guía:</label>
-                <select id="listaSugerencias" class="w-full p-2 bg-white border border-pink-300 rounded-lg text-xs font-bold text-slate-700 focus:outline-none" onchange="seleccionarSugerencia(this)">
-                    <option value="">-- Selecciona el destinatario correcto --</option>
-                </select>
-            </div>
+            <div class="form-stack">
+                <div class="form-row-2">
+                    <div>
+                        <label for="empresa" class="field-label">Empresa / Courier</label>
+                        <select id="empresa" class="select-control input-bold">
+                            <option value="MRW">MRW</option>
+                            <option value="TEALCA">TEALCA</option>
+                            <option value="ZOOM">ZOOM</option>
+                            <option value="LAE">LAE</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="numeroGuia" class="field-label">N° de Guía (opcional)</label>
+                        <input type="text" id="numeroGuia" placeholder="Ej: 12345678" class="input-control input-mono">
+                    </div>
+                </div>
 
-            <!-- Campo Destinatario con Botón de Voz -->
-            <div>
-                <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Destinatario</label>
-                <div class="flex gap-2">
-                    <input type="text" id="nombreCliente" placeholder="Nombre del cliente..." class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-pink-500 font-bold text-slate-800">
-                    <button type="button" onclick="dictarVoz('nombreCliente')" class="bg-pink-100 text-pink-600 px-3.5 rounded-xl hover:bg-pink-200 transition font-bold text-lg" title="Dictar nombre por voz">🎤</button>
+                <!-- Selector rápido de destinatarios -->
+                <div id="selectorRapidoContainer" class="suggestion-box hidden">
+                    <label for="listaSugerencias" class="suggestion-label">👆 Destinatarios detectados:</label>
+                    <select id="listaSugerencias" class="suggestion-select" onchange="seleccionarSugerencia(this)">
+                        <option value="">-- Selecciona el destinatario correcto --</option>
+                    </select>
+                </div>
+
+                <!-- Campo Destinatario con Botón de Voz -->
+                <div>
+                    <label for="nombreCliente" class="field-label">Destinatario</label>
+                    <div class="input-with-btn">
+                        <input type="text" id="nombreCliente" placeholder="Nombre del cliente..." class="input-control input-bold">
+                        <button type="button" onclick="dictarVoz('nombreCliente', this)" class="btn-voice" title="Dictar nombre por voz" aria-label="Dictar nombre por voz">🎤</button>
+                    </div>
+                </div>
+
+                <!-- Selector rápido de teléfonos (si se detecta más de uno) -->
+                <div id="selectorTelefonosContainer" class="suggestion-box hidden">
+                    <label for="listaTelefonos" class="suggestion-label">📞 Varios teléfonos detectados:</label>
+                    <select id="listaTelefonos" class="suggestion-select" onchange="seleccionarTelefono(this)">
+                        <option value="">-- Selecciona el teléfono correcto --</option>
+                    </select>
+                </div>
+
+                <!-- Campo Teléfono con Botón de Voz -->
+                <div>
+                    <label for="telefonoCliente" class="field-label">Teléfono</label>
+                    <div class="input-with-btn">
+                        <input type="tel" id="telefonoCliente" placeholder="Ej: 4141234567" class="input-control input-mono">
+                        <button type="button" onclick="dictarVoz('telefonoCliente', this)" class="btn-voice" title="Dictar teléfono por voz" aria-label="Dictar teléfono por voz">🎤</button>
+                    </div>
                 </div>
             </div>
+        </section>
 
-            <!-- Campo Teléfono con Botón de Voz -->
-            <div>
-                <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Teléfono</label>
-                <div class="flex gap-2">
-                    <input type="tel" id="telefonoCliente" placeholder="Número detectado..." class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-pink-500 font-mono font-bold text-slate-800">
-                    <button type="button" onclick="dictarVoz('telefonoCliente')" class="bg-pink-100 text-pink-600 px-3.5 rounded-xl hover:bg-pink-200 transition font-bold text-lg" title="Dictar teléfono por voz">🎤</button>
+        <!-- Vista previa editable del mensaje -->
+        <details class="details-box">
+            <summary class="details-summary">
+                <span>✉️ Vista previa del mensaje (editable)</span>
+                <span style="font-size: 0.75rem; color: var(--slate-400);">Ver / Editar ▾</span>
+            </summary>
+            <div class="details-body">
+                <textarea id="mensajePreview" class="textarea-control"></textarea>
+                <div style="display: flex; justify-content: flex-end;">
+                    <button type="button" id="btnRestablecerMensaje" class="btn-link-small">↺ Sincronizar con los campos</button>
                 </div>
             </div>
+        </details>
+
+        <!-- Botones de Acción -->
+        <div class="actions-stack">
+            <button type="button" onclick="enviarWhatsApp()" class="btn-primary-wa">
+                💬 Enviar Notificación por WhatsApp
+            </button>
+            <div class="secondary-actions">
+                <button type="button" onclick="compartirFotoYMensaje()" class="btn-secondary">📤 Compartir foto</button>
+                <button type="button" onclick="copiarMensaje()" class="btn-secondary">📋 Copiar texto</button>
+            </div>
+            <button type="button" onclick="nuevaGuia()" class="btn-secondary">🔄 Nueva guía / Limpiar</button>
         </div>
 
-        <!-- Botón de Acción WhatsApp -->
-        <button onclick="enviarWhatsApp()" class="w-full bg-emerald-600 text-white py-3.5 rounded-2xl font-bold shadow-lg shadow-emerald-600/20 hover:bg-emerald-500 transition flex items-center justify-center gap-2">
-            💬 Enviar Notificación por WhatsApp
-        </button>
+        <!-- Historial del día -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    📋 Envíos de hoy
+                    <span id="contadorHistorial" class="badge-count">0</span>
+                </h2>
+                <button type="button" id="btnLimpiarHistorial" class="btn-ghost-danger hidden" onclick="limpiarHistorial()">Limpiar</button>
+            </div>
+            <ul id="listaHistorial" class="history-list">
+                <li class="empty-state">Aún no has enviado notificaciones hoy.</li>
+            </ul>
+        </section>
     </div>
 
     <!-- Modal para ver foto -->
-    <div id="modalImagen" class="fixed inset-0 bg-black/80 z-50 hidden flex items-center justify-center p-4" onclick="cerrarImagenCompleta()">
-        <img id="imagenModal" class="max-w-full max-h-[90vh] rounded-xl shadow-2xl object-contain">
+    <div id="modalImagen" class="modal-overlay hidden" onclick="cerrarImagenCompleta()">
+        <img id="imagenModal" class="modal-img" alt="Guía ampliada">
     </div>
 
-    <!-- Script Completo sin descarga automática -->
-    <script>
-        let archivoSeleccionado = null;
-        let urlImagenActual = "";
+    <!-- Notificaciones toast -->
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-        async function procesarGuiaInteligente(event) {
-            let archivo = event.target.files[0];
-            if (!archivo) return;
-
-            document.getElementById('telefonoCliente').value = "";
-            document.getElementById('nombreCliente').value = "";
-            document.getElementById('selectorRapidoContainer').classList.add('hidden');
-
-            const estado = document.getElementById('estadoLectura');
-            document.getElementById('previewBox').classList.remove('hidden');
-            estado.innerText = "🔄 Preparando imagen...";
-
-            if (archivo.name.toLowerCase().endsWith('.heic') || archivo.type === "image/heic") {
-                try {
-                    const conversionBlob = await heic2any({
-                        blob: archivo,
-                        toType: "image/jpeg",
-                        quality: 0.8
-                    });
-                    archivo = new File([conversionBlob], archivo.name.replace(/\.[^/.]+$/, ".jpg"), { type: "image/jpeg" });
-                } catch (e) {
-                    console.error("Error convirtiendo HEIC:", e);
-                }
-            }
-
-            archivoSeleccionado = archivo;
-
-            const lector = new FileReader();
-            lector.onload = async function(e) {
-                urlImagenActual = e.target.result;
-                document.getElementById('imagenPrevia').src = urlImagenActual;
-                document.getElementById('imagenModal').src = urlImagenActual;
-                
-                estado.innerText = "🔍 Leyendo texto con IA...";
-
-                try {
-                    const resultado = await Tesseract.recognize(urlImagenActual, 'spa', {
-                        logger: m => {
-                            if (m.status === 'recognizing text') {
-                                let porc = Math.round(m.progress * 100);
-                                estado.innerText = `🔍 Leyendo texto... ${porc}%`;
-                            }
-                        }
-                    });
-
-                    const texto = resultado.data.text;
-                    analizarTextoGuia(texto);
-                    estado.innerText = "✅ ¡Datos procesados con éxito!";
-                } catch (error) {
-                    console.error(error);
-                    estado.innerText = "⚠️ Error en la lectura.";
-                }
-            };
-            lector.readAsDataURL(archivo);
-        }
-
-        function analizarTextoGuia(texto) {
-            const textoMayus = texto.toUpperCase();
-            const lineas = texto.split('\n').map(l => l.trim()).filter(l => l.length > 2);
-
-            // 1. Detectar Empresa
-            let empresa = 'MRW';
-            if (textoMayus.includes('TEALCA')) empresa = 'TEALCA';
-            else if (textoMayus.includes('ZOOM')) empresa = 'ZOOM';
-            else if (textoMayus.includes('LAE')) empresa = 'LAE';
-            document.getElementById('empresa').value = empresa;
-
-            let telefonoEncontrado = "";
-            let clientesDetectados = [];
-
-            // 2. Extracción de Teléfono
-            let textoSoloNumeros = textoMayus.replace(/[^0-9]/g, ' ');
-            let matchCelulares = textoSoloNumeros.match(/(?:0?)(414|424|412|416|426)\s*\d{7}/g);
-
-            if (matchCelulares && matchCelulares.length > 0) {
-                let tlfCrudo = matchCelulares[matchCelulares.length - 1].replace(/\s+/g, '');
-                if (tlfCrudo.startsWith('0') && tlfCrudo.length === 11) {
-                    telefonoEncontrado = tlfCrudo.substring(1);
-                } else if (tlfCrudo.length === 10) {
-                    telefonoEncontrado = tlfCrudo;
-                } else if (tlfCrudo.length === 11) {
-                    telefonoEncontrado = tlfCrudo.substring(1);
-                }
-            }
-
-            if (telefonoEncontrado) {
-                document.getElementById('telefonoCliente').value = telefonoEncontrado;
-            }
-
-            // 3. Filtrado para nombres de clientes
-            // Se separan en 2 grupos: los que vienen de una línea con etiqueta de
-            // destinatario (DESTINATARIO/DEST/NOMBRE) tienen prioridad sobre cualquier
-            // otra línea "genérica" que haya pasado el filtro (evita agarrar basura
-            // como restos de direcciones que no calzaron en las exclusiones).
-            let candidatosPrioritarios = [];
-            for (let l of lineas) {
-                let lUp = l.toUpperCase();
-
-                if (lUp.includes('REM') || lUp.includes('TRACKING') || lUp.includes('ORIGEN') ||
-                    lUp.includes('PESO') || lUp.includes('KG') || lUp.includes('BS.') ||
-                    lUp.includes('COBRO EN DESTINO') || lUp.includes('RETIRAR POR OFICINA') ||
-                    lUp.includes('AV.') || lUp.includes('CALLE') || lUp.includes('URB') ||
-                    lUp.includes('ESTADO') || lUp.includes('PARROQUIA') || lUp.includes('MUNICIPI') ||
-                    lUp.includes('ACARIGUA') || lUp.includes('BARQUISIMETO') || lUp.includes('LECHERIA') ||
-                    lUp.length < 5 || /^\d+$/.test(lUp)) {
-                    continue;
-                }
-
-                let tieneEtiquetaDestinatario = /DESTINATARIO|DEST[:\s]|^DEST\b|NOMBRE/.test(lUp);
-
-                let limpio = lUp
-                    .replace(/DESTINATARIO:|DEST:|DESTINATARIO|DEST|NOMBRE|CLIENTE/g, '')
-                    .replace(/[VEJG]-?\s*\d{6,}/g, '')
-                    .replace(/TLF.*|TEL.*|TIF.*/g, '')
-                    .replace(/\b0?(?:414|424|412|416|426)\s*\d{7}\b/g, '')
-                    .replace(/[:\-_\\/]+/g, ' ')
-                    .trim();
-
-                limpio = limpio.replace(/\s+\d+$/, '').trim();
-
-                if (limpio.length > 4 && /[A-Z]{3,}/.test(limpio) && !/^\d+$/.test(limpio.replace(/\s/g, ''))) {
-                    clientesDetectados.push(limpio);
-                    if (tieneEtiquetaDestinatario) candidatosPrioritarios.push(limpio);
-                }
-            }
-
-            let unicos = [...new Set(candidatosPrioritarios.length > 0 ? candidatosPrioritarios : clientesDetectados)];
-            if (unicos.length > 0) {
-                document.getElementById('nombreCliente').value = unicos[0];
-
-                const selectSugerencias = document.getElementById('listaSugerencias');
-                selectSugerencias.innerHTML = '<option value="">-- Selecciona el destinatario correcto --</option>';
-                unicos.forEach(op => {
-                    let opt = document.createElement('option');
-                    opt.value = op;
-                    opt.textContent = op;
-                    selectSugerencias.appendChild(opt);
-                });
-                document.getElementById('selectorRapidoContainer').classList.remove('hidden');
-            } else {
-                document.getElementById('selectorRapidoContainer').classList.add('hidden');
-            }
-        }
-
-        function seleccionarSugerencia(select) {
-            if (select.value) {
-                document.getElementById('nombreCliente').value = select.value;
-            }
-        }
-
-        // Función para dictar por voz usando el micrófono
-        function dictarVoz(idCampo) {
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition) {
-                alert("Tu navegador no soporta dictado por voz. Puedes escribir directamente en el campo.");
-                return;
-            }
-
-            const reconocimiento = new SpeechRecognition();
-            reconocimiento.lang = 'es-VE';
-            reconocimiento.interimResults = false;
-            reconocimiento.maxAlternatives = 1;
-
-            const inputDestino = document.getElementById(idCampo);
-            const valorOriginal = inputDestino.placeholder;
-            inputDestino.placeholder = "🎤 Escuchando... habla ahora...";
-
-            reconocimiento.onresult = function(event) {
-                let textoDictado = event.results[0][0].transcript;
-                
-                if (idCampo === 'telefonoCliente') {
-                    textoDictado = textoDictado.replace(/\D/g, '');
-                    if (textoDictado.startsWith('0') && textoDictado.length === 11) {
-                        textoDictado = textoDictado.substring(1);
-                    }
-                } else {
-                    textoDictado = textoDictado.toUpperCase();
-                }
-
-                inputDestino.value = textoDictado;
-                inputDestino.placeholder = valorOriginal;
-            };
-
-            reconocimiento.onerror = function(event) {
-                console.error("Error de voz:", event.error);
-                inputDestino.placeholder = valorOriginal;
-                alert("No se pudo reconocer la voz. Inténtalo de nuevo.");
-            };
-
-            reconocimiento.onend = function() {
-                inputDestino.placeholder = valorOriginal;
-            };
-
-            reconocimiento.start();
-        }
-
-        function verImagenCompleta() {
-            if (urlImagenActual) document.getElementById('modalImagen').classList.remove('hidden');
-        }
-
-        function cerrarImagenCompleta() {
-            document.getElementById('modalImagen').classList.add('hidden');
-        }
-
-        function enviarWhatsApp() {
-            const empresa = document.getElementById('empresa').value;
-            const nombre = document.getElementById('nombreCliente').value.trim() || "Cliente";
-            let telefono = document.getElementById('telefonoCliente').value.trim();
-
-            if (!telefono) {
-                alert("Por favor verifica el teléfono del destinatario.");
-                return;
-            }
-
-            if (telefono.startsWith('0')) telefono = telefono.substring(1);
-            if (!telefono.startsWith('58')) telefono = '58' + telefono;
-
-            // Se eliminó la descarga automática de la imagen para evitar que aparezca la ventana de descarga
-
-            const mensaje = `Hola Sr./Sra. ${nombre}, 👋\n\n` +
-`Su pedido ya fue enviado por la empresa *${empresa}* 📦.\n\n` +
-`Gracias por su compra! 🙏\n\n` +
-`Recuerde que es importante darle los cuidados adecuados a sus piezas:\n` +
-`❤️ Mantener limpias y secas.\n` +
-`❤️ Alejar de químicos (alcohol, perfumes, cremas, jabones).\n` +
-`❤️ Colocar cuando la piel esté seca.\n` +
-`❤️ No mojar ni usar en playa o piscinas.\n` +
-`❤️ Evitar hacer ejercicios con ellas.\n\n` +
-`De esta manera extenderá la vida útil y brillo de sus piezas ✨✨\n\n` +
-`Saludos, Myriedesign`;
-
-            const urlWhatsApp = `https://wa.me/${telefono}?text=${encodeURIComponent(mensaje)}`;
-            window.open(urlWhatsApp, '_blank');
-        }
-
-        // Registrar service worker para que Chrome ofrezca "Instalar app"
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
-        }
-
-        // Botón "Instalar app": aparece solo si el navegador permite instalar
-        const btnInstalar = document.getElementById('btnInstalar');
-        const ayudaInstalar = document.getElementById('ayudaInstalar');
-        const yaInstalada = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-        let avisoInstalar = null;
-
-        window.addEventListener('beforeinstallprompt', (e) => {
-            e.preventDefault();
-            avisoInstalar = e;
-            btnInstalar.hidden = false;
-        });
-
-        btnInstalar.addEventListener('click', async () => {
-            if (!avisoInstalar) return;
-            avisoInstalar.prompt();
-            await avisoInstalar.userChoice;
-            avisoInstalar = null;
-            btnInstalar.hidden = true;
-        });
-
-        window.addEventListener('appinstalled', () => {
-            btnInstalar.hidden = true;
-            ayudaInstalar.hidden = false;
-            ayudaInstalar.textContent = '✅ App instalada. Búscala en tu lista de aplicaciones.';
-        });
-
-        // iPhone: no existe botón automático, se explica cómo hacerlo
-        const esIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-        if (esIOS && !yaInstalada) {
-            ayudaInstalar.hidden = false;
-            ayudaInstalar.textContent = /CriOS/i.test(navigator.userAgent)
-                ? 'Para instalar: toca el botón Compartir (cuadro con flecha arriba) → "Agregar a pantalla de inicio".'
-                : 'Para instalar: toca Compartir (cuadro con flecha abajo) → "Agregar a pantalla de inicio".';
-        }
-    </script>
 </body>
 </html>
