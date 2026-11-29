@@ -534,12 +534,14 @@ Saludos, Myriedesign`;
         });
     }
 
-    // Preprocesamiento en Canvas: redimensiona + escala de grises + mejora de contraste
-    function preprocesarImagenParaOCR(dataUrl) {
+    // Preprocesamiento en Canvas:
+    // - modoRescate=false: escala de grises + contraste suave (flujo principal intacto)
+    // - modoRescate=true: filtro de enfoque (sharpen 3x3) + alto contraste para fotos borrosas
+    function preprocesarImagenParaOCR(dataUrl, modoRescate = false) {
         return new Promise((resolve, reject) => {
             const img = new Image();
             img.onload = () => {
-                const anchoObjetivo = 1800;
+                const anchoObjetivo = modoRescate ? 2000 : 1800;
                 let ancho = img.naturalWidth || img.width;
                 let alto = img.naturalHeight || img.height;
 
@@ -560,15 +562,48 @@ Saludos, Myriedesign`;
 
                 const imgData = ctx.getImageData(0, 0, ancho, alto);
                 const datos = imgData.data;
-                const contraste = 1.22; // Contraste suave para no romper letra térmica delgada ni matriz de puntos
-                const intercepcion = 128 * (1 - contraste);
 
-                for (let i = 0; i < datos.length; i += 4) {
-                    const gris = 0.299 * datos[i] + 0.587 * datos[i + 1] + 0.114 * datos[i + 2];
-                    const ajustado = Math.max(0, Math.min(255, gris * contraste + intercepcion));
-                    datos[i] = ajustado;
-                    datos[i + 1] = ajustado;
-                    datos[i + 2] = ajustado;
+                // Convertir a escala de grises
+                const grises = new Uint8ClampedArray(ancho * alto);
+                for (let i = 0, p = 0; i < datos.length; i += 4, p++) {
+                    grises[p] = Math.round(0.299 * datos[i] + 0.587 * datos[i + 1] + 0.114 * datos[i + 2]);
+                }
+
+                if (modoRescate) {
+                    // Filtro de nitidez (sharpen 3x3) + estiramiento de contraste para rescatar texto borroso
+                    const contrastados = new Uint8ClampedArray(ancho * alto);
+                    const contrasteAlto = 1.65;
+                    const intercepcionAlta = 128 * (1 - contrasteAlto);
+
+                    for (let y = 1; y < alto - 1; y++) {
+                        for (let x = 1; x < ancho - 1; x++) {
+                            const idx = y * ancho + x;
+                            const val =
+                                5 * grises[idx] -
+                                grises[idx - 1] -
+                                grises[idx + 1] -
+                                grises[idx - ancho] -
+                                grises[idx + ancho];
+                            const ajustado = val * contrasteAlto + intercepcionAlta;
+                            contrastados[idx] = Math.max(0, Math.min(255, ajustado));
+                        }
+                    }
+
+                    for (let i = 0, p = 0; i < datos.length; i += 4, p++) {
+                        const v = contrastados[p] || grises[p];
+                        datos[i] = v;
+                        datos[i + 1] = v;
+                        datos[i + 2] = v;
+                    }
+                } else {
+                    const contraste = 1.22; // Contraste suave para no romper letra térmica delgada ni matriz de puntos
+                    const intercepcion = 128 * (1 - contraste);
+                    for (let i = 0, p = 0; i < datos.length; i += 4, p++) {
+                        const ajustado = Math.max(0, Math.min(255, grises[p] * contraste + intercepcion));
+                        datos[i] = ajustado;
+                        datos[i + 1] = ajustado;
+                        datos[i + 2] = ajustado;
+                    }
                 }
 
                 ctx.putImageData(imgData, 0, 0);
@@ -679,12 +714,44 @@ Saludos, Myriedesign`;
                 });
 
                 const resultado = await worker.recognize(imagenProcesada);
-                const textoCrudo = (resultado.data && resultado.data.text) ? resultado.data.text.trim() : '';
+                let textoCrudo = (resultado.data && resultado.data.text) ? resultado.data.text.trim() : '';
+                const telefonoPropio = obtenerTelefonoPropio();
+                const datos = analizarTextoGuia(textoCrudo, telefonoPropio);
+
+                // Segunda pasada de rescate SOLO si faltó el teléfono o el nombre (sin alterar lo ya detectado)
+                if (!datos.telefonoPrincipal || !datos.nombrePrincipal) {
+                    actualizarProgresoOCR('🔎 Imagen borrosa: aplicando enfoque de rescate...', 82);
+                    const imagenRescate = await preprocesarImagenParaOCR(urlImagenActual, true);
+                    const resultadoRescate = await worker.recognize(imagenRescate);
+                    const textoRescate = (resultadoRescate.data && resultadoRescate.data.text) ? resultadoRescate.data.text.trim() : '';
+
+                    if (textoRescate) {
+                        const datosRescate = analizarTextoGuia(textoRescate, telefonoPropio);
+                        if (!datos.empresaDetectada && datosRescate.empresaDetectada) {
+                            datos.empresa = datosRescate.empresa;
+                            datos.empresaDetectada = true;
+                        }
+                        if (!datos.numeroGuia && datosRescate.numeroGuia) {
+                            datos.numeroGuia = datosRescate.numeroGuia;
+                        }
+                        if (!datos.telefonoPrincipal && datosRescate.telefonoPrincipal) {
+                            datos.telefonoPrincipal = datosRescate.telefonoPrincipal;
+                            datos.telefonos = datosRescate.telefonos;
+                        }
+                        if (!datos.nombrePrincipal && datosRescate.nombrePrincipal) {
+                            datos.nombrePrincipal = datosRescate.nombrePrincipal;
+                            datos.nombresSugeridos = datosRescate.nombresSugeridos;
+                        }
+                        textoCrudo = textoCrudo
+                            ? `${textoCrudo}\n\n--- RESCATE ENFOQUE ---\n${textoRescate}`
+                            : textoRescate;
+                    }
+                }
+
                 if (textoCrudo) {
                     $('textoOCRCrudo').textContent = textoCrudo;
                     $('ocrDebugBox').classList.remove('hidden');
                 }
-                const datos = analizarTextoGuia(textoCrudo, obtenerTelefonoPropio());
 
                 aplicarDatosDetectados(datos);
                 actualizarProgresoOCR('✅ ¡Guía leída con éxito!', 100);
