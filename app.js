@@ -5,7 +5,8 @@
     const STORAGE_KEYS = {
         HISTORIAL: 'myriedesign_historial_v1',
         PLANTILLA: 'myriedesign_plantilla_v1',
-        TELEFONO_PROPIO: 'myriedesign_telefono_propio_v1'
+        TELEFONO_PROPIO: 'myriedesign_telefono_propio_v1',
+        TEMA: 'myriedesign_tema_v1'
     };
 
     const PLANTILLA_DEFAULT =
@@ -807,9 +808,64 @@ Saludos, Myriedesign`;
         $('modalImagen').classList.add('hidden');
     }
 
+    // --- Tema claro / oscuro ---
+
+    function aplicarTema(esOscuro, guardar = false) {
+        if (esOscuro) {
+            document.documentElement.setAttribute('data-theme', 'dark');
+        } else {
+            document.documentElement.removeAttribute('data-theme');
+        }
+
+        const btnTema = $('btnToggleTema');
+        if (btnTema) {
+            btnTema.textContent = esOscuro ? '☀️' : '🌙';
+            btnTema.title = esOscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro';
+        }
+
+        const metaTheme = $('metaThemeColor');
+        if (metaTheme) {
+            metaTheme.setAttribute('content', esOscuro ? '#0b1120' : '#2563eb');
+        }
+
+        if (guardar) {
+            try {
+                localStorage.setItem(STORAGE_KEYS.TEMA, esOscuro ? 'dark' : 'light');
+            } catch (_) {}
+        }
+    }
+
+    function iniciarTema() {
+        let guardado = null;
+        try {
+            guardado = localStorage.getItem(STORAGE_KEYS.TEMA);
+        } catch (_) {}
+
+        const mediaOscuro = window.matchMedia('(prefers-color-scheme: dark)');
+        const esOscuroInicial = guardado ? guardado === 'dark' : mediaOscuro.matches;
+        aplicarTema(esOscuroInicial, false);
+
+        const btnTema = $('btnToggleTema');
+        if (btnTema) {
+            btnTema.addEventListener('click', () => {
+                const actualmenteOscuro = document.documentElement.getAttribute('data-theme') === 'dark';
+                aplicarTema(!actualmenteOscuro, true);
+            });
+        }
+
+        if (mediaOscuro.addEventListener) {
+            mediaOscuro.addEventListener('change', (e) => {
+                if (!localStorage.getItem(STORAGE_KEYS.TEMA)) {
+                    aplicarTema(e.matches, false);
+                }
+            });
+        }
+    }
+
     // --- Inicialización PWA y eventos ---
 
     function iniciarApp() {
+        iniciarTema();
         cargarAjustes();
         actualizarVistaPreviaMensaje(true);
         renderizarHistorial();

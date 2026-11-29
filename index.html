@@ -6,12 +6,26 @@
     <title>Despacho Rápido - Myriedesign</title>
     <!-- App instalable (PWA) -->
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#db2777">
+    <meta name="theme-color" content="#2563eb" id="metaThemeColor">
     <link rel="icon" type="image/png" href="icons/icon-192.png">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Myriedesign">
+    <!-- Aplicar tema guardado antes del primer pintado para evitar parpadeo -->
+    <script>
+        (function () {
+            try {
+                var guardado = localStorage.getItem('myriedesign_tema_v1');
+                var oscuro = guardado ? guardado === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+                if (oscuro) {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    var meta = document.getElementById('metaThemeColor');
+                    if (meta) meta.setAttribute('content', '#0b1120');
+                }
+            } catch (e) {}
+        })();
+    </script>
     <!-- Estilos locales (funcionan sin conexión) -->
     <link rel="stylesheet" href="styles.css">
     <!-- Tesseract.js v5 para OCR -->
@@ -27,8 +41,12 @@
         <!-- Header -->
         <header class="app-header">
             <div class="header-top-row">
+                <div class="header-spacer" aria-hidden="true"></div>
                 <h1 class="app-title">✨ Myriedesign ✨</h1>
-                <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
+                <div class="header-actions">
+                    <button type="button" id="btnToggleTema" class="btn-icon-subtle" title="Cambiar modo oscuro/claro" aria-label="Cambiar modo oscuro o claro">🌙</button>
+                    <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
+                </div>
             </div>
             <p class="app-subtitle">Lector Inteligente de Guías</p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
@@ -142,7 +160,7 @@
         <details class="details-box">
             <summary class="details-summary">
                 <span>✉️ Vista previa del mensaje (editable)</span>
-                <span style="font-size: 0.75rem; color: var(--slate-400);">Ver / Editar ▾</span>
+                <span class="details-hint">Ver / Editar ▾</span>
             </summary>
             <div class="details-body">
                 <textarea id="mensajePreview" class="textarea-control"></textarea>
