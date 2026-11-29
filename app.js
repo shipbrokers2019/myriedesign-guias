@@ -111,37 +111,75 @@ Saludos, Myriedesign`;
         return encontrados;
     }
 
+    const RIFS_COURIER = ['00138953', '00180071', '30040548', '30816906', '00150188'];
+
+    function esTelefonoORif(soloDigitos, setTelefonos) {
+        if (!soloDigitos) return true;
+        if (setTelefonos.has(soloDigitos.slice(-10))) return true;
+        if (/^(?:58)?0?(?:414|424|412|416|426)\d{7}$/.test(soloDigitos)) return true;
+        if (RIFS_COURIER.some(rif => soloDigitos.includes(rif))) return true;
+        return false;
+    }
+
     function extraerNumeroGuia(texto, telefonosDetectados) {
         const lineas = String(texto || '').split('\n').map(l => l.trim()).filter(Boolean);
         const setTelefonos = new Set((telefonosDetectados || []).map(t => t.replace(/\D/g, '')));
         const patrones = [
-            /(?:(?:NRO\.?|NUM\.?|N[°ºO.]?)\s*(?:DE\s*)?)?(?:GU[IÍ]A|TRACKING|CUP[OÓ]N|ENV[IÍ]O|ORDEN|REFERENCIA)(?:\s*(?:NRO\.?|NUM\.?|N[°ºO.]?))?\s*[:#\-]?\s*([A-Z0-9\-]{6,20})/i,
-            /(?:TRACKING|GU[IÍ]A)\s+([0-9]{7,18})/i
+            /(?:(?:NRO\.?|NUM\.?|N[°ºO.]?)\s*(?:DE\s*)?)?(?:GU[IÍ]A|TRACKING|CUP[OÓ]N|ENV[IÍ]O|ORDEN|REFERENCIA)(?:\s*(?:NRO\.?|NUM\.?|N[°ºO.]?))?\s*[:#\-]?\s*([A-Z0-9](?:[A-Z0-9\-\s]{5,22})[A-Z0-9])/i,
+            /(?:TRACKING|GU[IÍ]A)\s+([0-9][0-9\s\-]{6,20}[0-9])/i
         ];
 
+        // Paso 1: búsqueda con etiqueta explícita (GUÍA, TRACKING, CUPÓN, ENVÍO...)
         for (let i = 0; i < lineas.length; i++) {
             const linea = lineas[i];
             for (const patron of patrones) {
                 const m = linea.match(patron);
                 if (m && m[1]) {
-                    const candidato = m[1].replace(/^[-]+|[-]+$/g, '');
+                    const candidato = m[1].replace(/\s+/g, '').replace(/^[-]+|[-]+$/g, '');
                     const soloDig = candidato.replace(/\D/g, '');
-                    if (soloDig.length >= 6 && !setTelefonos.has(soloDig.slice(-10))) {
+                    if (soloDig.length >= 6 && soloDig.length <= 20 && !esTelefonoORif(soloDig, setTelefonos)) {
                         return candidato.toUpperCase();
                     }
                 }
             }
             // Si la etiqueta está sola en la línea y el código en la línea siguiente
             if (/^(?:N[°ºO.]?\s*DE\s*)?(?:GU[IÍ]A|TRACKING|CUP[OÓ]N)\s*[:#\-]?$/i.test(linea) && lineas[i + 1]) {
-                const sig = lineas[i + 1].trim().match(/^([A-Z0-9\-]{6,20})$/i);
+                const sig = lineas[i + 1].trim().match(/^([A-Z0-9][A-Z0-9\-\s]{5,22}[A-Z0-9])$/i);
                 if (sig && sig[1]) {
-                    const soloDig = sig[1].replace(/\D/g, '');
-                    if (soloDig.length >= 6 && !setTelefonos.has(soloDig.slice(-10))) {
-                        return sig[1].toUpperCase();
+                    const candidato = sig[1].replace(/\s+/g, '').replace(/^[-]+|[-]+$/g, '');
+                    const soloDig = candidato.replace(/\D/g, '');
+                    if (soloDig.length >= 6 && soloDig.length <= 20 && !esTelefonoORif(soloDig, setTelefonos)) {
+                        return candidato.toUpperCase();
                     }
                 }
             }
         }
+
+        // Paso 2: número grande sin etiqueta (típico debajo del código de barras en la parte superior)
+        for (let i = 0; i < lineas.length; i++) {
+            const linea = lineas[i];
+            const lineaUp = quitarAcentos(linea).toUpperCase();
+
+            // Descartar líneas de teléfono, RIF, cédula, fecha o montos
+            if (/\b(?:TLF|TEL|TELEFONO|CEL|RIF|NIT|CEDULA|C\.?I\.?|FECHA|HORA|FACTURA|CONTROL|TOTAL|SUBTOTAL|IVA|BS)\b/.test(lineaUp)) {
+                continue;
+            }
+            if (/[VEJG]\s*-\s*\d{6,}/.test(lineaUp)) continue;
+            if (/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/.test(lineaUp)) continue;
+
+            // Buscar secuencia larga de 8 a 18 dígitos (permite espacios o guiones entre grupos)
+            const coincidencias = lineaUp.match(/\b(?:[A-Z]{1,3}-)?\d(?:[\s\-]?\d){7,17}\b/g);
+            if (!coincidencias) continue;
+
+            for (const raw of coincidencias) {
+                const candidato = raw.replace(/\s+/g, '').replace(/^[-]+|[-]+$/g, '');
+                const soloDig = candidato.replace(/\D/g, '');
+                if (soloDig.length >= 8 && soloDig.length <= 18 && !esTelefonoORif(soloDig, setTelefonos)) {
+                    return candidato;
+                }
+            }
+        }
+
         return '';
     }
 
