@@ -183,14 +183,21 @@ Saludos, Myriedesign`;
         return '';
     }
 
-    function limpiarLineaNombre(lineaSinAcentos) {
-        let limpio = lineaSinAcentos
-            .replace(/DESTINATARIO\s*:?|DEST\s*:|DESTINATARIO|NOMBRE\s*:?|CLIENTE\s*:?|RECIBE\s*:?/g, '')
-            .replace(/\bDEST\b/g, '')
-            .replace(/[VEJG]-?\s*\d{6,}/g, '')
-            .replace(/TLF.*|TEL.*|TIF.*|CEL.*/g, '')
-            .replace(/(?:\+?58[\s\-./]*)?0?(?:414|424|412|416|426)(?:[\s\-./]*\d){7}/g, '')
-            .replace(/[:\-_\\/|*#]+/g, ' ')
+    function limpiarNombreDestinatario(textoCrudo) {
+        let limpio = quitarAcentos(textoCrudo).toUpperCase();
+        // Quitar bloques entre paréntesis de RIF/CI/TEL (muy común en ZOOM: "(RIF/CI.V-12483900)")
+        limpio = limpio.replace(/\([^)]*(?:RIF|CI|C\.I|CEDULA|TEL|TLF|V-|E-|J-|G-)[^)]*\)/g, ' ');
+        // Quitar etiquetas de campo al inicio
+        limpio = limpio.replace(/^(?:DESTINATARIO|DEST|NOMBRE|CLIENTE|RECIBE|CONSIGNATARIO)\s*[:.\-]?\s*/g, '');
+        // Cortar todo lo que venga desde cédula, RIF o teléfono hacia la derecha
+        limpio = limpio.replace(/\b(?:RIF|CI|C\.I\.?|CEDULA|TLF|TEL|TELEFONO|TIF|CEL)\b.*$/g, '');
+        // Cortar cédula con números o asteriscos (ej: V-10698821 o V-23****75)
+        limpio = limpio.replace(/\b[VEJG]\s*[-.]?\s*[\d*]{4,}.*$/g, '');
+        // Cortar celulares sueltos
+        limpio = limpio.replace(/(?:\+?58[\s\-./]*)?0?(?:414|424|412|416|426)(?:[\s\-./]*\d){7}.*$/g, '');
+        // Limpiar signos sobrantes
+        limpio = limpio
+            .replace(/[()\[\]{}:;_\\/|*#]+/g, ' ')
             .replace(/\s+\d+$/, '')
             .replace(/\s+/g, ' ')
             .trim();
@@ -222,6 +229,8 @@ Saludos, Myriedesign`;
                     /ZOOM\.RED/,
                     /ZOOM\.COM/,
                     /ZOOMEX/,
+                    /COD\.?\s*SEG\.?/,
+                    /MONTO\s+A\s+COBRAR/,
                     /J[\-\s]?00138953/,
                     /00138953/
                 ]
@@ -231,6 +240,9 @@ Saludos, Myriedesign`;
                 patrones: [
                     /TEALCA/,
                     /TRANSFERENCIA\s+Y\s+ENLACE/,
+                    /MOD\s+PAGO/,
+                    /PESO\s+VOLUM/,
+                    /RETIRO\s+POR\s+TIENDA/,
                     /J[\-\s]?00180071/,
                     /00180071/
                 ]
@@ -251,6 +263,11 @@ Saludos, Myriedesign`;
                     /MRWVE/,
                     /MRW\.COM/,
                     /MENSAJEROS\s+RADIO/,
+                    /ENSACADO\s+PARA/,
+                    /CANT\.?\s*CUPONES/,
+                    /PRECIO\s+CUP/,
+                    /RETIRAR\s+POR\s+OFICINA/,
+                    /TIPO\s*:\s*SOBRE/,
                     /J[\-\s]?30040548/,
                     /30040548/,
                     /J[\-\s]?00150188/
@@ -280,12 +297,93 @@ Saludos, Myriedesign`;
         };
     }
 
+    function extraerNombresPorEmpresa(lineas, empresa) {
+        const prioritarios = [];
+        const secundarios = [];
+        let esperarNombreEnSiguienteLinea = false;
+
+        const agregar = (textoCrudo, esPrioritario) => {
+            const limpio = limpiarNombreDestinatario(textoCrudo);
+            if (limpio.length < 4 || /\d/.test(limpio)) return false;
+            if (!(/[A-Z]{2,}\s+[A-Z]{2,}|[A-Z]{4,}/.test(limpio))) return false;
+            // Si viene con etiqueta explícita (DEST:, DESTINATARIO:, NOMBRE), no rechazar apellidos
+            // que coinciden con estados/ciudades venezolanas (ej: Lara, Bolívar, Miranda, Sucre, Vargas).
+            if (esPrioritario) {
+                if (/RETIRAR POR OFICINA|COBRO EN DESTINO|RETIRO POR TIENDA|MYRIED|MYRIEDESIGN|DIRECCION|AVENIDA|\bAV\.|\bCALLE\b/.test(limpio)) {
+                    return false;
+                }
+            } else if (esLineaExcluida(limpio)) {
+                return false;
+            }
+            const formateado = formatearNombre(limpio);
+            if (esPrioritario) prioritarios.push(formateado);
+            secundarios.push(formateado);
+            return true;
+        };
+
+        for (let i = 0; i < lineas.length; i++) {
+            const lUp = quitarAcentos(lineas[i]).toUpperCase();
+
+            // Ignorar explícitamente líneas de remitente o dirección de entrega
+            if (/^REMITENTE\b|^REM\s*:|^ORIGEN\b|^DESTINO\s*:|^DIR\s*:|^DIRECCION\b|^ENTREGA\b/.test(lUp)) {
+                esperarNombreEnSiguienteLinea = false;
+                continue;
+            }
+
+            // Regla específica TEALCA: línea "NOMBRE MARIA CHACIN"
+            if (empresa === 'TEALCA' && /^NOMBRE\b/.test(lUp)) {
+                if (agregar(lUp, true)) {
+                    esperarNombreEnSiguienteLinea = false;
+                    continue;
+                }
+            }
+
+            // Regla específica ZOOM: línea "Destinatario: DANIEL PEREZ (RIF/CI.V-12483900)"
+            if (empresa === 'ZOOM' && /^DESTINATARIO\b/.test(lUp)) {
+                if (agregar(lUp, true)) {
+                    esperarNombreEnSiguienteLinea = false;
+                    continue;
+                }
+            }
+
+            // Regla específica MRW: línea "DEST: WILMERIS LARA V-10698821 TLF:..."
+            if (empresa === 'MRW' && /^DEST\s*[:.]/.test(lUp)) {
+                if (agregar(lUp, true)) {
+                    esperarNombreEnSiguienteLinea = false;
+                    continue;
+                }
+            }
+
+            // Regla general con etiqueta de destinatario (evitando confundir "DESTINO:")
+            const esEtiquetaDest = /^(?:DESTINATARIO|DEST(?![A-Z])|NOMBRE|RECIBE|CONSIGNATARIO)\b/.test(lUp);
+            if (esEtiquetaDest) {
+                const ok = agregar(lUp, true);
+                esperarNombreEnSiguienteLinea = !ok;
+                continue;
+            }
+
+            if (esLineaExcluida(lUp)) {
+                esperarNombreEnSiguienteLinea = false;
+                continue;
+            }
+
+            if (esperarNombreEnSiguienteLinea) {
+                agregar(lUp, true);
+                esperarNombreEnSiguienteLinea = false;
+            } else {
+                agregar(lUp, false);
+            }
+        }
+
+        return [...new Set(prioritarios.length > 0 ? prioritarios : secundarios)];
+    }
+
     function analizarTextoGuia(texto, telefonoPropio) {
         const textoStr = String(texto || '');
         const textoMayus = quitarAcentos(textoStr).toUpperCase();
         const lineas = textoStr.split('\n').map(l => l.trim()).filter(l => l.length > 2);
 
-        // 1. Empresa (por nombre, variantes OCR, dominio y RIF)
+        // 1. Empresa (por nombre, variantes OCR, textos propios de etiqueta y RIF)
         const { empresa, empresaDetectada } = detectarEmpresa(textoMayus);
 
         // 2. Teléfonos
@@ -295,50 +393,8 @@ Saludos, Myriedesign`;
         // 3. Número de guía
         const numeroGuia = extraerNumeroGuia(textoStr, telefonos);
 
-        // 4. Nombres de destinatario (con soporte multi-línea tras etiqueta DESTINATARIO)
-        const candidatosPrioritarios = [];
-        const clientesDetectados = [];
-        let esperarNombreEnSiguienteLinea = false;
-
-        for (let i = 0; i < lineas.length; i++) {
-            const lUp = quitarAcentos(lineas[i]).toUpperCase();
-            const tieneEtiqueta = /DESTINATARIO|DEST\s*:|^DEST\b|NOMBRE|RECIBE/.test(lUp);
-
-            if (tieneEtiqueta) {
-                const limpio = limpiarLineaNombre(lUp);
-                if (limpio.length > 3 && /[A-Z]{3,}/.test(limpio) && !esLineaExcluida(limpio)) {
-                    const formateado = formatearNombre(limpio);
-                    candidatosPrioritarios.push(formateado);
-                    clientesDetectados.push(formateado);
-                    esperarNombreEnSiguienteLinea = false;
-                } else {
-                    // La etiqueta estaba sola (ej: "DESTINATARIO:"), el nombre viene en la próxima línea
-                    esperarNombreEnSiguienteLinea = true;
-                }
-                continue;
-            }
-
-            if (esLineaExcluida(lUp)) {
-                esperarNombreEnSiguienteLinea = false;
-                continue;
-            }
-
-            const limpio = limpiarLineaNombre(lUp);
-            if (limpio.length > 3 && /[A-Z]{3,}/.test(limpio) && !/^\d+$/.test(limpio.replace(/\s/g, '')) && !esLineaExcluida(limpio)) {
-                const formateado = formatearNombre(limpio);
-                clientesDetectados.push(formateado);
-                if (esperarNombreEnSiguienteLinea) {
-                    candidatosPrioritarios.push(formateado);
-                    esperarNombreEnSiguienteLinea = false;
-                }
-            } else {
-                esperarNombreEnSiguienteLinea = false;
-            }
-        }
-
-        const nombresUnicos = [...new Set(
-            candidatosPrioritarios.length > 0 ? candidatosPrioritarios : clientesDetectados
-        )];
+        // 4. Nombres de destinatario (reglas específicas por empresa + respaldo general)
+        const nombresUnicos = extraerNombresPorEmpresa(lineas, empresa);
 
         return {
             empresa,
