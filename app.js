@@ -91,24 +91,74 @@ Saludos, Myriedesign`;
         return digitos;
     }
 
+    function repararDigitosOCR(fragmento) {
+        return String(fragmento || '')
+            .replace(/[OQ]/g, '0')
+            .replace(/[Il|]/g, '1')
+            .replace(/S/g, '5')
+            .replace(/B/g, '8');
+    }
+
     function extraerTelefonos(texto, telefonoPropio) {
         const regex = /(?:\+?58[\s\-./]*)?0?(414|424|412|416|426)(?:[\s\-./]*\d){7}/g;
-        const encontrados = [];
-        let match;
-        while ((match = regex.exec(texto)) !== null) {
-            const soloDigitos = match[0].replace(/\D/g, '');
-            const local10 = soloDigitos.slice(-10);
-            if (local10.length === 10 && !encontrados.includes(local10)) {
-                encontrados.push(local10);
+        const lineas = String(texto || '').split('\n');
+        const telefonosRemitente = new Set();
+        const telefonosPrioritarios = [];
+        const todos = [];
+
+        const buscarEnTexto = (txt, destino) => {
+            let match;
+            regex.lastIndex = 0;
+            while ((match = regex.exec(txt)) !== null) {
+                const soloDigitos = match[0].replace(/\D/g, '');
+                const local10 = soloDigitos.slice(-10);
+                if (local10.length === 10 && !destino.includes(local10)) {
+                    destino.push(local10);
+                }
+            }
+        };
+
+        for (const linea of lineas) {
+            const lUp = quitarAcentos(linea).toUpperCase();
+            const esRemitente = /\bREMITENTE\b|\bREM\s*[:.]/.test(lUp);
+            const tieneEtiquetaTel = /\b(?:TLF|TEL|TELEF|TIF|CEL)[A-Z0-9.:;\s\-]*/.test(lUp);
+
+            // Reparar confusiones típicas de OCR (O->0, I/l->1, S->5) en líneas de teléfono
+            const textoParaBuscar = tieneEtiquetaTel
+                ? lUp.replace(/(?:TLF|TEL|TELEF[O0]N[O0]?|TIF|CEL)[^\n]*/g, (seg) => repararDigitosOCR(seg))
+                : lUp;
+
+            const encontradosLinea = [];
+            buscarEnTexto(textoParaBuscar, encontradosLinea);
+            // Segundo intento con reparación completa si la línea tenía etiqueta de teléfono y no halló nada
+            if (tieneEtiquetaTel && encontradosLinea.length === 0) {
+                buscarEnTexto(repararDigitosOCR(lUp), encontradosLinea);
+            }
+
+            for (const t of encontradosLinea) {
+                if (!todos.includes(t)) todos.push(t);
+                if (esRemitente) {
+                    telefonosRemitente.add(t);
+                } else if (tieneEtiquetaTel && !telefonosPrioritarios.includes(t)) {
+                    telefonosPrioritarios.push(t);
+                }
             }
         }
 
+        // Fallback global por si un número quedó partido o sin etiqueta
+        buscarEnTexto(quitarAcentos(texto).toUpperCase(), todos);
+
         const propioNorm = normalizarTelefonoLocal(telefonoPropio);
-        if (propioNorm && encontrados.length > 1) {
-            const filtrados = encontrados.filter(t => t !== propioNorm);
-            if (filtrados.length > 0) return filtrados;
+        const excluir = (lista) => lista.filter(t => t !== propioNorm && !telefonosRemitente.has(t));
+
+        const prioFiltrados = excluir(telefonosPrioritarios);
+        if (prioFiltrados.length > 0) {
+            const resto = excluir(todos).filter(t => !prioFiltrados.includes(t));
+            return [...resto, ...prioFiltrados];
         }
-        return encontrados;
+
+        const todosFiltrados = excluir(todos);
+        return todosFiltrados.length > 0 ? todosFiltrados : todos;
     }
 
     const RIFS_COURIER = ['00138953', '00180071', '30040548', '30816906', '00150188'];
@@ -185,19 +235,21 @@ Saludos, Myriedesign`;
 
     function limpiarNombreDestinatario(textoCrudo) {
         let limpio = quitarAcentos(textoCrudo).toUpperCase();
+        // Quitar ruido inicial común de OCR (bordes de caja, guiones, puntos)
+        limpio = limpio.replace(/^[\s|[\]{}().,;:\-_>•*]+/, '');
         // Quitar bloques entre paréntesis de RIF/CI/TEL (muy común en ZOOM: "(RIF/CI.V-12483900)")
         limpio = limpio.replace(/\([^)]*(?:RIF|CI|C\.I|CEDULA|TEL|TLF|V-|E-|J-|G-)[^)]*\)/g, ' ');
-        // Quitar etiquetas de campo al inicio
-        limpio = limpio.replace(/^(?:DESTINATARIO|DEST|NOMBRE|CLIENTE|RECIBE|CONSIGNATARIO)\s*[:.\-]?\s*/g, '');
+        // Quitar etiquetas de campo al inicio (tolerante a errores de OCR como OEST:, N0MBRE, DESTINATANO)
+        limpio = limpio.replace(/^(?:[DO0]ESTINAT[A-Z0-9]{1,6}|[DO0]EST(?![A-Z])|N[O0]MBRE|CLIENTE|RECIBE|CONSIGNATARIO)\s*[:;.,\-]?\s*/g, '');
         // Cortar todo lo que venga desde cédula, RIF o teléfono hacia la derecha
-        limpio = limpio.replace(/\b(?:RIF|CI|C\.I\.?|CEDULA|TLF|TEL|TELEFONO|TIF|CEL)\b.*$/g, '');
+        limpio = limpio.replace(/\b(?:RIF|CI|C\.I\.?|CEDULA|TLF|TEL|TELEF[O0]N[O0]?|TIF|CEL)\b.*$/g, '');
         // Cortar cédula con números o asteriscos (ej: V-10698821 o V-23****75)
         limpio = limpio.replace(/\b[VEJG]\s*[-.]?\s*[\d*]{4,}.*$/g, '');
         // Cortar celulares sueltos
         limpio = limpio.replace(/(?:\+?58[\s\-./]*)?0?(?:414|424|412|416|426)(?:[\s\-./]*\d){7}.*$/g, '');
         // Limpiar signos sobrantes
         limpio = limpio
-            .replace(/[()\[\]{}:;_\\/|*#]+/g, ' ')
+            .replace(/[()\[\]{}:;_\\/|*#.,]+/g, ' ')
             .replace(/\s+\d+$/, '')
             .replace(/\s+/g, ' ')
             .trim();
@@ -322,42 +374,46 @@ Saludos, Myriedesign`;
         };
 
         for (let i = 0; i < lineas.length; i++) {
-            const lUp = quitarAcentos(lineas[i]).toUpperCase();
+            const lUp = quitarAcentos(lineas[i]).toUpperCase().replace(/^[\s|[\]{}().,;:\-_>•*]+/, '');
 
             // Ignorar explícitamente líneas de remitente o dirección de entrega
-            if (/^REMITENTE\b|^REM\s*:|^ORIGEN\b|^DESTINO\s*:|^DIR\s*:|^DIRECCION\b|^ENTREGA\b/.test(lUp)) {
+            if (/^(?:REMITENTE\b|REM\s*[:.;]|ORIGEN\b|DESTINO\s*[:.;]|DIR\s*[:.;]|DIRECCION\b|ENTREGA\b)/.test(lUp)) {
                 esperarNombreEnSiguienteLinea = false;
                 continue;
             }
 
-            // Regla específica TEALCA: línea "NOMBRE MARIA CHACIN"
-            if (empresa === 'TEALCA' && /^NOMBRE\b/.test(lUp)) {
-                if (agregar(lUp, true)) {
+            // Regla específica TEALCA: línea "NOMBRE MARIA CHACIN" (tolerante a N0MBRE o texto antes)
+            if (empresa === 'TEALCA' && /\bN[O0]MBRE\b/.test(lUp)) {
+                const despuesNombre = lUp.slice(lUp.search(/\bN[O0]MBRE\b/));
+                if (agregar(despuesNombre, true)) {
                     esperarNombreEnSiguienteLinea = false;
                     continue;
                 }
             }
 
-            // Regla específica ZOOM: línea "Destinatario: DANIEL PEREZ (RIF/CI.V-12483900)"
-            if (empresa === 'ZOOM' && /^DESTINATARIO\b/.test(lUp)) {
-                if (agregar(lUp, true)) {
+            // Regla específica ZOOM: línea "Destinatario: DANIEL PEREZ (RIF/CI.V-12483900)" (tolerante a OCR)
+            if (empresa === 'ZOOM' && /\b[DO0]ESTINAT[A-Z0-9]{1,6}\b/.test(lUp)) {
+                const despuesDest = lUp.slice(lUp.search(/\b[DO0]ESTINAT[A-Z0-9]{1,6}\b/));
+                if (agregar(despuesDest, true)) {
                     esperarNombreEnSiguienteLinea = false;
                     continue;
                 }
             }
 
-            // Regla específica MRW: línea "DEST: WILMERIS LARA V-10698821 TLF:..."
-            if (empresa === 'MRW' && /^DEST\s*[:.]/.test(lUp)) {
-                if (agregar(lUp, true)) {
+            // Regla específica MRW: línea "DEST: WILMERIS LARA V-10698821 TLF:..." (sin confundir con DESTINO)
+            if (empresa === 'MRW' && /\b[DO0]EST\s*[:;.,\-]/.test(lUp) && !/\bDESTINO\b/.test(lUp)) {
+                const despuesDest = lUp.slice(lUp.search(/\b[DO0]EST\s*[:;.,\-]/));
+                if (agregar(despuesDest, true)) {
                     esperarNombreEnSiguienteLinea = false;
                     continue;
                 }
             }
 
             // Regla general con etiqueta de destinatario (evitando confundir "DESTINO:")
-            const esEtiquetaDest = /^(?:DESTINATARIO|DEST(?![A-Z])|NOMBRE|RECIBE|CONSIGNATARIO)\b/.test(lUp);
-            if (esEtiquetaDest) {
-                const ok = agregar(lUp, true);
+            const matchEtiqueta = lUp.match(/\b([DO0]ESTINAT[A-Z0-9]{1,6}|[DO0]EST(?![A-Z])|N[O0]MBRE|RECIBE|CONSIGNATARIO)\b/);
+            if (matchEtiqueta && !/\bDESTINO\b/.test(lUp)) {
+                const desdeEtiqueta = lUp.slice(matchEtiqueta.index);
+                const ok = agregar(desdeEtiqueta, true);
                 esperarNombreEnSiguienteLinea = !ok;
                 continue;
             }
@@ -483,12 +539,13 @@ Saludos, Myriedesign`;
         return new Promise((resolve, reject) => {
             const img = new Image();
             img.onload = () => {
-                const maxAncho = 1600;
+                const anchoObjetivo = 1800;
                 let ancho = img.naturalWidth || img.width;
                 let alto = img.naturalHeight || img.height;
 
-                if (ancho > maxAncho) {
-                    const escala = maxAncho / ancho;
+                // Escalar fotos muy grandes hacia abajo y fotos pequeñas hacia arriba para mejorar OCR en letra pequeña
+                if (ancho > anchoObjetivo || ancho < 1200) {
+                    const escala = anchoObjetivo / ancho;
                     ancho = Math.round(ancho * escala);
                     alto = Math.round(alto * escala);
                 }
@@ -497,11 +554,13 @@ Saludos, Myriedesign`;
                 canvas.width = ancho;
                 canvas.height = alto;
                 const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
                 ctx.drawImage(img, 0, 0, ancho, alto);
 
                 const imgData = ctx.getImageData(0, 0, ancho, alto);
                 const datos = imgData.data;
-                const contraste = 1.4; // Mejora contraste en papel térmico
+                const contraste = 1.22; // Contraste suave para no romper letra térmica delgada ni matriz de puntos
                 const intercepcion = 128 * (1 - contraste);
 
                 for (let i = 0; i < datos.length; i += 4) {
