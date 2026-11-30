@@ -495,10 +495,62 @@ Saludos, Myriedesign`;
     // --- Lógica de interfaz en el navegador ---
 
     let archivoSeleccionado = null;
+    let archivoCompartible = null;
     let urlImagenActual = '';
     let ocrWorker = null;
     let avisoInstalar = null;
     let mensajeEditadoManualmente = false;
+
+    function esDispositivoIOS() {
+        return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    }
+
+    function crearArchivoCompartibleBasico(archivo) {
+        if (!archivo) return null;
+        const tipoValido = archivo.type && /^image\/(jpeg|png|gif|webp)$/i.test(archivo.type);
+        if (tipoValido && /\.(jpe?g|png|gif|webp)$/i.test(archivo.name || '')) {
+            return archivo;
+        }
+        const tipo = tipoValido ? archivo.type : 'image/jpeg';
+        const ext = tipo === 'image/png' ? 'png' : 'jpg';
+        return new File([archivo], `guia-myriedesign.${ext}`, { type: tipo });
+    }
+
+    // Genera un JPEG limpio, con orientación aplicada y tamaño ligero para Web Share API
+    function generarJpegCompartible(dataUrl) {
+        return new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const maxLado = 2000;
+                    let ancho = img.naturalWidth || img.width;
+                    let alto = img.naturalHeight || img.height;
+                    if (ancho > maxLado || alto > maxLado) {
+                        const escala = maxLado / Math.max(ancho, alto);
+                        ancho = Math.round(ancho * escala);
+                        alto = Math.round(alto * escala);
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = ancho;
+                    canvas.height = alto;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, ancho, alto);
+                    canvas.toBlob((blob) => {
+                        if (!blob) {
+                            resolve(null);
+                            return;
+                        }
+                        resolve(new File([blob], 'guia-myriedesign.jpg', { type: 'image/jpeg' }));
+                    }, 'image/jpeg', 0.9);
+                } catch (_) {
+                    resolve(null);
+                }
+            };
+            img.onerror = () => resolve(null);
+            img.src = dataUrl;
+        });
+    }
 
     const $ = (id) => document.getElementById(id);
 
@@ -694,12 +746,21 @@ Saludos, Myriedesign`;
         }
 
         archivoSeleccionado = archivo;
+        archivoCompartible = crearArchivoCompartibleBasico(archivo);
 
         const lector = new FileReader();
         lector.onload = async function (e) {
             urlImagenActual = e.target.result;
             $('imagenPrevia').src = urlImagenActual;
             $('imagenModal').src = urlImagenActual;
+
+            // Preparar JPEG limpio en memoria para que Compartir foto sea instantáneo y compatible en iOS/Android
+            const archivoCapturado = archivo;
+            generarJpegCompartible(urlImagenActual).then((jpegLimpio) => {
+                if (jpegLimpio && archivoSeleccionado === archivoCapturado) {
+                    archivoCompartible = jpegLimpio;
+                }
+            });
 
             try {
                 actualizarProgresoOCR('✨ Optimizando contraste...', 30);
@@ -913,24 +974,84 @@ Saludos, Myriedesign`;
         window.open(urlWhatsApp, '_blank');
     }
 
+    function copiarTextoEnSegundoPlano(texto) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(texto).catch(() => {});
+            }
+        } catch (_) {}
+    }
+
+    function descargarFotoLocal(archivo, datos) {
+        const slug = (datos.numeroGuia || datos.nombre || 'envio')
+            .toString()
+            .replace(/[^a-zA-Z0-9_-]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 32) || 'envio';
+        const url = URL.createObjectURL(archivo);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = `guia-${(datos.empresa || 'myriedesign').toLowerCase()}-${slug}.jpg`;
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     async function compartirFotoYMensaje() {
         const datos = obtenerDatosFormulario();
+        const foto = archivoCompartible || crearArchivoCompartibleBasico(archivoSeleccionado);
+
+        if (!foto) {
+            mostrarToast('Primero toma o sube una foto de la guía.', 'error');
+            return;
+        }
+
         if (navigator.share) {
-            const shareData = { text: datos.mensaje };
-            if (archivoSeleccionado && navigator.canShare && navigator.canShare({ files: [archivoSeleccionado] })) {
-                shareData.files = [archivoSeleccionado];
-            }
-            try {
-                await navigator.share(shareData);
-                if (datos.telefonoWA) registrarEnHistorial(datos);
-                mostrarToast('✅ Compartido correctamente.', 'success');
-                return;
-            } catch (err) {
-                if (err && err.name === 'AbortError') return;
-                console.warn('Web Share falló, copiando texto:', err);
+            const puedeSoloFoto = typeof navigator.canShare === 'function'
+                ? navigator.canShare({ files: [foto] })
+                : true;
+
+            if (puedeSoloFoto) {
+                const esIOS = esDispositivoIOS();
+                const shareConTexto = { files: [foto], text: datos.mensaje };
+                const puedeFotoYTexto = !esIOS && (
+                    typeof navigator.canShare !== 'function' ||
+                    navigator.canShare(shareConTexto)
+                );
+
+                // En Android/Chrome intenta foto + mensaje juntos
+                if (puedeFotoYTexto) {
+                    try {
+                        await navigator.share(shareConTexto);
+                        if (datos.telefonoWA) registrarEnHistorial(datos);
+                        mostrarToast('✅ Foto y mensaje compartidos.', 'success');
+                        return;
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') return;
+                        console.warn('Web Share (foto + texto) falló, intentando solo foto:', err);
+                    }
+                }
+
+                // En iOS (donde pasar text + files hace que WhatsApp descarte la foto)
+                // o si foto + texto falló: comparte solo la foto y deja el texto copiado
+                copiarTextoEnSegundoPlano(datos.mensaje);
+                try {
+                    await navigator.share({ files: [foto] });
+                    if (datos.telefonoWA) registrarEnHistorial(datos);
+                    mostrarToast('✅ Foto compartida. Mensaje copiado para pegar.', 'success');
+                    return;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                    console.warn('Web Share (solo foto) falló:', err);
+                }
             }
         }
+
+        // Respaldo para navegadores sin Web Share de archivos (ej. escritorio)
+        descargarFotoLocal(foto, datos);
         await copiarMensaje();
+        mostrarToast('📥 Tu navegador no comparte fotos directo: foto descargada y mensaje copiado.');
     }
 
     async function copiarMensaje() {
@@ -948,6 +1069,7 @@ Saludos, Myriedesign`;
 
     function nuevaGuia() {
         archivoSeleccionado = null;
+        archivoCompartible = null;
         urlImagenActual = '';
         mensajeEditadoManualmente = false;
         $('fotoCamara').value = '';

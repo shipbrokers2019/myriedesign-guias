@@ -1,6 +1,6 @@
 // Service worker: hace la app instalable y funcional sin conexión.
 // Estrategia "red primero" para archivos propios y "caché primero" para librerías OCR en CDN.
-const CACHE = 'myriedesign-v9';
+const CACHE = 'myriedesign-v10';
 const ARCHIVOS_LOCALES = [
   './',
   './index.html',
