@@ -27,13 +27,13 @@
         })();
     </script>
     <!-- Estilos locales (funcionan sin conexión) -->
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2.9">
     <!-- Tesseract.js v5 para OCR -->
     <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <!-- HEIC2Any para convertir fotos de iPhone automáticamente -->
     <script defer src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
     <!-- Lógica de la app -->
-    <script defer src="app.js"></script>
+    <script defer src="app.js?v=2.9"></script>
 </head>
 <body>
 
@@ -48,7 +48,7 @@
                     <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
                 </div>
             </div>
-            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.8</span></p>
+            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.9</span></p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
             <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
@@ -208,7 +208,10 @@
                     <button type="button" class="history-pill" data-filtro="ayer" onclick="seleccionarFiltroHistorial('ayer')">Ayer</button>
                     <button type="button" class="history-pill" data-filtro="todos" onclick="seleccionarFiltroHistorial('todos')">Todos</button>
                 </div>
-                <input type="date" id="filtroFechaHistorial" class="history-date-input" aria-label="Elegir fecha específica" title="Elegir un día específico">
+                <div class="history-date-row">
+                    <label for="filtroFechaHistorial" class="history-date-label">📅 Día:</label>
+                    <input type="date" id="filtroFechaHistorial" class="history-date-input" aria-label="Elegir fecha específica" title="Elegir un día específico">
+                </div>
             </div>
             <ul id="listaHistorial" class="history-list">
                 <li class="empty-state">Aún no has enviado notificaciones hoy.</li>

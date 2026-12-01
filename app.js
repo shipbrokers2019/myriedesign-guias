@@ -495,17 +495,20 @@ Saludos, Myriedesign`;
         if (typeof item.fechaISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.fechaISO)) {
             return item.fechaISO;
         }
+        // Para registros antiguos sin fechaISO, usar el timestamp `id` (Date.now()) porque no depende del idioma del navegador
+        if (typeof item.id === 'number' && Number.isFinite(item.id) && item.id > 1577836800000) {
+            return formatearFechaISO(new Date(item.id));
+        }
         if (typeof item.fecha === 'string') {
-            const m = item.fecha.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            const m = item.fecha.trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
             if (m) {
-                const dia = m[1].padStart(2, '0');
-                const mes = m[2].padStart(2, '0');
-                const anio = m[3];
+                const a = Number(m[1]);
+                const b = Number(m[2]);
+                const anio = m[3].length === 2 ? `20${m[3]}` : m[3];
+                const dia = String(b > 12 ? b : a).padStart(2, '0');
+                const mes = String(b > 12 ? a : b).padStart(2, '0');
                 return `${anio}-${mes}-${dia}`;
             }
-        }
-        if (typeof item.id === 'number' && Number.isFinite(item.id)) {
-            return formatearFechaISO(new Date(item.id));
         }
         return '';
     }

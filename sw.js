@@ -1,11 +1,11 @@
 // Service worker: hace la app instalable y funcional sin conexión.
 // Estrategia "red primero" para archivos propios y "caché primero" para librerías OCR en CDN.
-const CACHE = 'myriedesign-v11';
+const CACHE = 'myriedesign-v12';
 const ARCHIVOS_LOCALES = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
+  './styles.css?v=2.9',
+  './app.js?v=2.9',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -36,10 +36,10 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
 
-  // Archivos locales: red primero con respaldo en caché
+  // Archivos locales: red primero (sin caché HTTP obsoleta) con respaldo en caché
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(e.request)
+      fetch(e.request, { cache: 'no-cache' })
         .then((resp) => {
           if (resp && resp.ok) {
             const copia = resp.clone();
