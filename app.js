@@ -1175,13 +1175,15 @@ Saludos, Myriedesign`;
         } catch (_) {}
     }
 
-    function registrarEnHistorial(datos) {
+    function registrarEnHistorial(datos, fechaPersonalizadaISO = '') {
         const lista = cargarHistorialCompleto();
         const ahora = new Date();
-        const fechaISO = formatearFechaISO(ahora);
+        const fechaISO = /^\d{4}-\d{2}-\d{2}$/.test(fechaPersonalizadaISO)
+            ? fechaPersonalizadaISO
+            : formatearFechaISO(ahora);
         const entrada = {
             id: Date.now(),
-            fecha: ahora.toLocaleDateString('es-VE'),
+            fecha: formatearFechaLegible(fechaISO) || ahora.toLocaleDateString('es-VE'),
             fechaISO,
             hora: ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }),
             empresa: datos.empresa,
@@ -1194,14 +1196,89 @@ Saludos, Myriedesign`;
         const filtrada = lista.filter((item) => !(
             obtenerFechaISOItem(item) === fechaISO &&
             item.telefonoWA === entrada.telefonoWA &&
-            item.nombre === entrada.nombre
+            item.nombre === entrada.nombre &&
+            item.numeroGuia === entrada.numeroGuia
         ));
         filtrada.unshift(entrada);
         guardarHistorial(filtrada);
-        if (filtroHistorial.modo !== 'todos') {
+        if (!fechaPersonalizadaISO && filtroHistorial.modo !== 'todos') {
             filtroHistorial = { modo: 'hoy', fechaISO: '' };
         }
         renderizarHistorial();
+    }
+
+    function guardarSoloEnHistorial() {
+        const nombreRaw = $('nombreCliente').value.trim();
+        const guiaRaw = $('numeroGuia').value.trim();
+        const telRaw = $('telefonoCliente').value.trim();
+        if (!nombreRaw && !guiaRaw && !telRaw) {
+            mostrarToast('Escanea una guía o escribe el destinatario antes de guardar.', 'error');
+            return;
+        }
+        const datos = obtenerDatosFormulario();
+        const fechaDestino = obtenerFechaFiltroActual() || obtenerFechaISODesplazada(0);
+        registrarEnHistorial(datos, fechaDestino);
+
+        const hoyISO = obtenerFechaISODesplazada(0);
+        const ayerISO = obtenerFechaISODesplazada(-1);
+        if (fechaDestino === hoyISO) {
+            mostrarToast('✅ Guía guardada en envíos de hoy.', 'success');
+        } else if (fechaDestino === ayerISO) {
+            mostrarToast('✅ Guía guardada en envíos de ayer.', 'success');
+        } else {
+            mostrarToast(`✅ Guía guardada en el ${formatearFechaLegible(fechaDestino)}.`, 'success');
+        }
+    }
+
+    let idEnvioEditandoFecha = null;
+
+    function abrirModalFecha(id) {
+        const item = cargarHistorialCompleto().find((x) => x.id === id);
+        if (!item) return;
+        idEnvioEditandoFecha = id;
+        const sub = $('subtituloModalFecha');
+        const input = $('inputFechaModal');
+        if (sub) {
+            const guiaTxt = item.numeroGuia ? ` · Guía ${item.numeroGuia}` : '';
+            sub.textContent = `${item.nombre} (${item.empresa}${guiaTxt})`;
+        }
+        if (input) {
+            input.max = obtenerFechaISODesplazada(0);
+            input.value = item.fechaISO || obtenerFechaISODesplazada(0);
+        }
+        $('modalFechaEnvio').classList.remove('hidden');
+    }
+
+    function cerrarModalFecha() {
+        idEnvioEditandoFecha = null;
+        $('modalFechaEnvio').classList.add('hidden');
+    }
+
+    function aplicarFechaRapidaModal(modo) {
+        const input = $('inputFechaModal');
+        if (!input) return;
+        input.value = modo === 'ayer' ? obtenerFechaISODesplazada(-1) : obtenerFechaISODesplazada(0);
+    }
+
+    function guardarFechaEnvio() {
+        if (idEnvioEditandoFecha === null) return;
+        const nuevaFechaISO = $('inputFechaModal').value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(nuevaFechaISO)) {
+            mostrarToast('Elige una fecha válida.', 'error');
+            return;
+        }
+        const lista = cargarHistorialCompleto().map((item) => {
+            if (item.id !== idEnvioEditandoFecha) return item;
+            return {
+                ...item,
+                fechaISO: nuevaFechaISO,
+                fecha: formatearFechaLegible(nuevaFechaISO)
+            };
+        });
+        guardarHistorial(lista);
+        cerrarModalFecha();
+        renderizarHistorial();
+        mostrarToast(`📅 Fecha cambiada al ${formatearFechaLegible(nuevaFechaISO)}.`, 'success');
     }
 
     function eliminarDeHistorial(id) {
@@ -1346,14 +1423,24 @@ Saludos, Myriedesign`;
             const acciones = document.createElement('div');
             acciones.className = 'history-actions';
 
-            const btnReenviar = document.createElement('button');
-            btnReenviar.type = 'button';
-            btnReenviar.className = 'btn-mini';
-            btnReenviar.title = 'Abrir WhatsApp de nuevo';
-            btnReenviar.textContent = '💬';
-            btnReenviar.onclick = () => {
-                window.open(`https://wa.me/${item.telefonoWA}?text=${encodeURIComponent(item.mensaje)}`, '_blank');
-            };
+            if (item.telefonoWA) {
+                const btnReenviar = document.createElement('button');
+                btnReenviar.type = 'button';
+                btnReenviar.className = 'btn-mini';
+                btnReenviar.title = 'Abrir WhatsApp de nuevo';
+                btnReenviar.textContent = '💬';
+                btnReenviar.onclick = () => {
+                    window.open(`https://wa.me/${item.telefonoWA}?text=${encodeURIComponent(item.mensaje)}`, '_blank');
+                };
+                acciones.appendChild(btnReenviar);
+            }
+
+            const btnFecha = document.createElement('button');
+            btnFecha.type = 'button';
+            btnFecha.className = 'btn-mini';
+            btnFecha.title = 'Cambiar fecha del envío';
+            btnFecha.textContent = '📅';
+            btnFecha.onclick = () => abrirModalFecha(item.id);
 
             const btnBorrar = document.createElement('button');
             btnBorrar.type = 'button';
@@ -1362,7 +1449,7 @@ Saludos, Myriedesign`;
             btnBorrar.textContent = '🗑️';
             btnBorrar.onclick = () => eliminarDeHistorial(item.id);
 
-            acciones.appendChild(btnReenviar);
+            acciones.appendChild(btnFecha);
             acciones.appendChild(btnBorrar);
 
             li.appendChild(info);
@@ -1545,10 +1632,15 @@ Saludos, Myriedesign`;
     root.enviarWhatsApp = enviarWhatsApp;
     root.compartirFotoYMensaje = compartirFotoYMensaje;
     root.copiarMensaje = copiarMensaje;
+    root.guardarSoloEnHistorial = guardarSoloEnHistorial;
     root.nuevaGuia = nuevaGuia;
     root.guardarAjustes = guardarAjustes;
     root.restaurarPlantilla = restaurarPlantilla;
     root.seleccionarFiltroHistorial = seleccionarFiltroHistorial;
+    root.abrirModalFecha = abrirModalFecha;
+    root.cerrarModalFecha = cerrarModalFecha;
+    root.aplicarFechaRapidaModal = aplicarFechaRapidaModal;
+    root.guardarFechaEnvio = guardarFechaEnvio;
     root.limpiarHistorial = limpiarHistorial;
 
     document.addEventListener('DOMContentLoaded', iniciarApp);

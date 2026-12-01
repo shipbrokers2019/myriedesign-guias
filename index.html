@@ -27,13 +27,13 @@
         })();
     </script>
     <!-- Estilos locales (funcionan sin conexión) -->
-    <link rel="stylesheet" href="styles.css?v=2.9">
+    <link rel="stylesheet" href="styles.css?v=2.10">
     <!-- Tesseract.js v5 para OCR -->
     <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <!-- HEIC2Any para convertir fotos de iPhone automáticamente -->
     <script defer src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
     <!-- Lógica de la app -->
-    <script defer src="app.js?v=2.9"></script>
+    <script defer src="app.js?v=2.10"></script>
 </head>
 <body>
 
@@ -48,7 +48,7 @@
                     <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
                 </div>
             </div>
-            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.9</span></p>
+            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.10</span></p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
             <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
@@ -190,7 +190,10 @@
                 <button type="button" onclick="compartirFotoYMensaje()" class="btn-secondary">📤 Compartir foto</button>
                 <button type="button" onclick="copiarMensaje()" class="btn-secondary">📋 Copiar texto</button>
             </div>
-            <button type="button" onclick="nuevaGuia()" class="btn-secondary">🔄 Nueva guía / Limpiar</button>
+            <div class="secondary-actions">
+                <button type="button" onclick="guardarSoloEnHistorial()" class="btn-secondary">🗂️ Solo guardar</button>
+                <button type="button" onclick="nuevaGuia()" class="btn-secondary">🔄 Nueva guía</button>
+            </div>
         </div>
 
         <!-- Historial de envíos por día -->
@@ -222,6 +225,23 @@
     <!-- Modal para ver foto -->
     <div id="modalImagen" class="modal-overlay hidden" onclick="cerrarImagenCompleta()">
         <img id="imagenModal" class="modal-img" alt="Guía ampliada">
+    </div>
+
+    <!-- Modal para cambiar fecha de un envío -->
+    <div id="modalFechaEnvio" class="modal-overlay hidden" onclick="if (event.target === this) cerrarModalFecha()">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tituloModalFecha">
+            <h3 id="tituloModalFecha" class="modal-card-title">📅 Cambiar fecha del envío</h3>
+            <p id="subtituloModalFecha" class="modal-card-sub"></p>
+            <div class="modal-quick-dates">
+                <button type="button" class="btn-mini" onclick="aplicarFechaRapidaModal('ayer')">Ayer</button>
+                <button type="button" class="btn-mini" onclick="aplicarFechaRapidaModal('hoy')">Hoy</button>
+            </div>
+            <input type="date" id="inputFechaModal" class="history-date-input modal-date-input">
+            <div class="modal-card-actions">
+                <button type="button" class="btn-secondary" onclick="cerrarModalFecha()">Cancelar</button>
+                <button type="button" class="btn-primary-small" onclick="guardarFechaEnvio()">Guardar fecha</button>
+            </div>
+        </div>
     </div>
 
     <!-- Notificaciones toast -->
