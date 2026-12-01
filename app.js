@@ -476,6 +476,52 @@ Saludos, Myriedesign`;
             .replace(/\{\{bloque_guia\}\}/g, bloqueGuia);
     }
 
+    function formatearFechaISO(fecha) {
+        const d = fecha instanceof Date ? fecha : new Date(fecha);
+        if (Number.isNaN(d.getTime())) return '';
+        const anio = d.getFullYear();
+        const mes = String(d.getMonth() + 1).padStart(2, '0');
+        const dia = String(d.getDate()).padStart(2, '0');
+        return `${anio}-${mes}-${dia}`;
+    }
+
+    function obtenerFechaISODesplazada(dias = 0, base = new Date()) {
+        const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + dias);
+        return formatearFechaISO(d);
+    }
+
+    function obtenerFechaISOItem(item) {
+        if (!item) return '';
+        if (typeof item.fechaISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.fechaISO)) {
+            return item.fechaISO;
+        }
+        if (typeof item.fecha === 'string') {
+            const m = item.fecha.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            if (m) {
+                const dia = m[1].padStart(2, '0');
+                const mes = m[2].padStart(2, '0');
+                const anio = m[3];
+                return `${anio}-${mes}-${dia}`;
+            }
+        }
+        if (typeof item.id === 'number' && Number.isFinite(item.id)) {
+            return formatearFechaISO(new Date(item.id));
+        }
+        return '';
+    }
+
+    function formatearFechaLegible(fechaISO) {
+        const m = String(fechaISO || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return '';
+        return `${m[3]}/${m[2]}/${m[1]}`;
+    }
+
+    function filtrarHistorialPorFecha(lista, fechaISO) {
+        if (!Array.isArray(lista)) return [];
+        if (!fechaISO) return lista.slice();
+        return lista.filter((item) => obtenerFechaISOItem(item) === fechaISO);
+    }
+
     // Exportar para Node (pruebas automatizadas)
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {
@@ -487,7 +533,12 @@ Saludos, Myriedesign`;
             extraerNumeroGuia,
             detectarEmpresa,
             analizarTextoGuia,
-            construirMensajeWhatsApp
+            construirMensajeWhatsApp,
+            formatearFechaISO,
+            obtenerFechaISODesplazada,
+            obtenerFechaISOItem,
+            formatearFechaLegible,
+            filtrarHistorialPorFecha
         };
         return;
     }
@@ -1087,14 +1138,29 @@ Saludos, Myriedesign`;
         mostrarToast('✨ Listo para la siguiente guía.');
     }
 
-    // --- Historial de despachos del día ---
+    // --- Historial de despachos por día ---
 
-    function cargarHistorial() {
+    let filtroHistorial = {
+        modo: 'hoy', // 'hoy' | 'ayer' | 'fecha' | 'todos'
+        fechaISO: ''
+    };
+
+    function obtenerFechaFiltroActual() {
+        if (filtroHistorial.modo === 'hoy') return obtenerFechaISODesplazada(0);
+        if (filtroHistorial.modo === 'ayer') return obtenerFechaISODesplazada(-1);
+        if (filtroHistorial.modo === 'fecha') return filtroHistorial.fechaISO;
+        return '';
+    }
+
+    function cargarHistorialCompleto() {
         try {
             const crudo = localStorage.getItem(STORAGE_KEYS.HISTORIAL);
             const lista = crudo ? JSON.parse(crudo) : [];
-            const hoy = new Date().toLocaleDateString('es-VE');
-            return lista.filter((item) => item.fecha === hoy);
+            if (!Array.isArray(lista)) return [];
+            return lista.map((item) => ({
+                ...item,
+                fechaISO: obtenerFechaISOItem(item)
+            }));
         } catch (_) {
             return [];
         }
@@ -1102,16 +1168,18 @@ Saludos, Myriedesign`;
 
     function guardarHistorial(lista) {
         try {
-            localStorage.setItem(STORAGE_KEYS.HISTORIAL, JSON.stringify(lista.slice(0, 50)));
+            localStorage.setItem(STORAGE_KEYS.HISTORIAL, JSON.stringify(lista.slice(0, 500)));
         } catch (_) {}
     }
 
     function registrarEnHistorial(datos) {
-        const lista = cargarHistorial();
+        const lista = cargarHistorialCompleto();
         const ahora = new Date();
+        const fechaISO = formatearFechaISO(ahora);
         const entrada = {
             id: Date.now(),
             fecha: ahora.toLocaleDateString('es-VE'),
+            fechaISO,
             hora: ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }),
             empresa: datos.empresa,
             nombre: datos.nombre,
@@ -1119,39 +1187,136 @@ Saludos, Myriedesign`;
             numeroGuia: datos.numeroGuia,
             mensaje: datos.mensaje
         };
-        // Evitar duplicado inmediato si se reenvía al mismo cliente+teléfono
-        const filtrada = lista.filter((item) => !(item.telefonoWA === entrada.telefonoWA && item.nombre === entrada.nombre));
+        // Evitar duplicado inmediato si se reenvía al mismo cliente+teléfono el mismo día
+        const filtrada = lista.filter((item) => !(
+            obtenerFechaISOItem(item) === fechaISO &&
+            item.telefonoWA === entrada.telefonoWA &&
+            item.nombre === entrada.nombre
+        ));
         filtrada.unshift(entrada);
         guardarHistorial(filtrada);
+        if (filtroHistorial.modo !== 'todos') {
+            filtroHistorial = { modo: 'hoy', fechaISO: '' };
+        }
         renderizarHistorial();
     }
 
     function eliminarDeHistorial(id) {
-        const lista = cargarHistorial().filter((item) => item.id !== id);
+        const lista = cargarHistorialCompleto().filter((item) => item.id !== id);
         guardarHistorial(lista);
         renderizarHistorial();
     }
 
-    function limpiarHistorial() {
-        localStorage.removeItem(STORAGE_KEYS.HISTORIAL);
+    function seleccionarFiltroHistorial(modo, fechaPersonalizada = '') {
+        if (modo === 'hoy' || modo === 'ayer' || modo === 'todos') {
+            filtroHistorial = { modo, fechaISO: '' };
+        } else if (modo === 'fecha') {
+            const hoyISO = obtenerFechaISODesplazada(0);
+            const ayerISO = obtenerFechaISODesplazada(-1);
+            if (!fechaPersonalizada) {
+                filtroHistorial = { modo: 'todos', fechaISO: '' };
+            } else if (fechaPersonalizada === hoyISO) {
+                filtroHistorial = { modo: 'hoy', fechaISO: '' };
+            } else if (fechaPersonalizada === ayerISO) {
+                filtroHistorial = { modo: 'ayer', fechaISO: '' };
+            } else {
+                filtroHistorial = { modo: 'fecha', fechaISO: fechaPersonalizada };
+            }
+        }
         renderizarHistorial();
-        mostrarToast('Historial del día limpiado.');
+    }
+
+    function limpiarHistorial() {
+        const fechaObjetivo = obtenerFechaFiltroActual();
+        if (!fechaObjetivo) {
+            if (!window.confirm('¿Seguro que deseas borrar todo el historial de todos los días?')) {
+                return;
+            }
+            localStorage.removeItem(STORAGE_KEYS.HISTORIAL);
+            renderizarHistorial();
+            mostrarToast('Historial completo limpiado.');
+            return;
+        }
+
+        const restantes = cargarHistorialCompleto().filter(
+            (item) => obtenerFechaISOItem(item) !== fechaObjetivo
+        );
+        guardarHistorial(restantes);
+        renderizarHistorial();
+
+        if (filtroHistorial.modo === 'hoy') {
+            mostrarToast('Envíos de hoy limpiados.');
+        } else if (filtroHistorial.modo === 'ayer') {
+            mostrarToast('Envíos de ayer limpiados.');
+        } else {
+            mostrarToast(`Envíos del ${formatearFechaLegible(fechaObjetivo)} limpiados.`);
+        }
+    }
+
+    function actualizarControlesFiltroHistorial(fechaObjetivo) {
+        const titulo = $('tituloHistorial');
+        const btnLimpiar = $('btnLimpiarHistorial');
+        const inputFecha = $('filtroFechaHistorial');
+
+        if (titulo) {
+            if (filtroHistorial.modo === 'hoy') {
+                titulo.textContent = 'Envíos de hoy';
+            } else if (filtroHistorial.modo === 'ayer') {
+                titulo.textContent = 'Envíos de ayer';
+            } else if (filtroHistorial.modo === 'fecha' && fechaObjetivo) {
+                titulo.textContent = `Envíos del ${formatearFechaLegible(fechaObjetivo)}`;
+            } else {
+                titulo.textContent = 'Todos los envíos';
+            }
+        }
+
+        if (btnLimpiar) {
+            btnLimpiar.textContent = fechaObjetivo ? 'Limpiar día' : 'Limpiar todo';
+        }
+
+        if (inputFecha) {
+            inputFecha.max = obtenerFechaISODesplazada(0);
+            inputFecha.value = fechaObjetivo || '';
+        }
+
+        document.querySelectorAll('.history-pill[data-filtro]').forEach((btn) => {
+            const esActivo = btn.getAttribute('data-filtro') === filtroHistorial.modo;
+            btn.classList.toggle('active', esActivo);
+            btn.setAttribute('aria-pressed', esActivo ? 'true' : 'false');
+        });
     }
 
     function renderizarHistorial() {
-        const lista = cargarHistorial();
+        const fechaObjetivo = obtenerFechaFiltroActual();
+        const todos = cargarHistorialCompleto();
+        const lista = filtrarHistorialPorFecha(todos, fechaObjetivo);
         const ul = $('listaHistorial');
         const badge = $('contadorHistorial');
         const btnLimpiar = $('btnLimpiarHistorial');
+
+        actualizarControlesFiltroHistorial(fechaObjetivo);
 
         badge.textContent = String(lista.length);
         btnLimpiar.classList.toggle('hidden', lista.length === 0);
         ul.innerHTML = '';
 
         if (lista.length === 0) {
-            ul.innerHTML = '<li class="empty-state">Aún no has enviado notificaciones hoy.</li>';
+            let mensajeVacio = 'Aún no hay envíos en el historial.';
+            if (filtroHistorial.modo === 'hoy') {
+                mensajeVacio = 'Aún no has enviado notificaciones hoy.';
+            } else if (filtroHistorial.modo === 'ayer') {
+                mensajeVacio = 'No hay envíos registrados para ayer.';
+            } else if (filtroHistorial.modo === 'fecha' && fechaObjetivo) {
+                mensajeVacio = `No hay envíos registrados para el ${formatearFechaLegible(fechaObjetivo)}.`;
+            }
+            const emptyLi = document.createElement('li');
+            emptyLi.className = 'empty-state';
+            emptyLi.textContent = mensajeVacio;
+            ul.appendChild(emptyLi);
             return;
         }
+
+        const mostrarFechaEnItem = !fechaObjetivo;
 
         lista.forEach((item) => {
             const li = document.createElement('li');
@@ -1166,8 +1331,11 @@ Saludos, Myriedesign`;
 
             const metaEl = document.createElement('div');
             metaEl.className = 'history-meta';
+            const fechaItemTxt = mostrarFechaEnItem && item.fechaISO
+                ? ` · ${formatearFechaLegible(item.fechaISO)}`
+                : '';
             const guiaTxt = item.numeroGuia ? ` · Guía ${item.numeroGuia}` : '';
-            metaEl.textContent = `${item.empresa} · ${item.hora}${guiaTxt}`;
+            metaEl.textContent = `${item.empresa}${fechaItemTxt} · ${item.hora}${guiaTxt}`;
 
             info.appendChild(nombreEl);
             info.appendChild(metaEl);
@@ -1322,6 +1490,13 @@ Saludos, Myriedesign`;
             panel.classList.toggle('hidden');
         });
 
+        const inputFechaHistorial = $('filtroFechaHistorial');
+        if (inputFechaHistorial) {
+            inputFechaHistorial.addEventListener('change', (e) => {
+                seleccionarFiltroHistorial('fecha', e.target.value);
+            });
+        }
+
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
         }
@@ -1370,6 +1545,7 @@ Saludos, Myriedesign`;
     root.nuevaGuia = nuevaGuia;
     root.guardarAjustes = guardarAjustes;
     root.restaurarPlantilla = restaurarPlantilla;
+    root.seleccionarFiltroHistorial = seleccionarFiltroHistorial;
     root.limpiarHistorial = limpiarHistorial;
 
     document.addEventListener('DOMContentLoaded', iniciarApp);

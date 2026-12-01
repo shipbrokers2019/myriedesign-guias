@@ -48,7 +48,7 @@
                     <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
                 </div>
             </div>
-            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.7</span></p>
+            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.8</span></p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
             <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
@@ -193,14 +193,22 @@
             <button type="button" onclick="nuevaGuia()" class="btn-secondary">🔄 Nueva guía / Limpiar</button>
         </div>
 
-        <!-- Historial del día -->
+        <!-- Historial de envíos por día -->
         <section class="card">
             <div class="card-header">
                 <h2 class="card-title">
-                    📋 Envíos de hoy
+                    📋 <span id="tituloHistorial">Envíos de hoy</span>
                     <span id="contadorHistorial" class="badge-count">0</span>
                 </h2>
-                <button type="button" id="btnLimpiarHistorial" class="btn-ghost-danger hidden" onclick="limpiarHistorial()">Limpiar</button>
+                <button type="button" id="btnLimpiarHistorial" class="btn-ghost-danger hidden" onclick="limpiarHistorial()">Limpiar día</button>
+            </div>
+            <div class="history-filters" aria-label="Filtrar envíos por día">
+                <div class="history-pills" role="group" aria-label="Accesos rápidos de fecha">
+                    <button type="button" class="history-pill active" data-filtro="hoy" onclick="seleccionarFiltroHistorial('hoy')">Hoy</button>
+                    <button type="button" class="history-pill" data-filtro="ayer" onclick="seleccionarFiltroHistorial('ayer')">Ayer</button>
+                    <button type="button" class="history-pill" data-filtro="todos" onclick="seleccionarFiltroHistorial('todos')">Todos</button>
+                </div>
+                <input type="date" id="filtroFechaHistorial" class="history-date-input" aria-label="Elegir fecha específica" title="Elegir un día específico">
             </div>
             <ul id="listaHistorial" class="history-list">
                 <li class="empty-state">Aún no has enviado notificaciones hoy.</li>
