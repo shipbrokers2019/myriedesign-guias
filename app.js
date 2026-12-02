@@ -1052,6 +1052,14 @@ Saludos, Myriedesign`;
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
+    function tieneDatosParaHistorial() {
+        return Boolean(
+            $('nombreCliente').value.trim() ||
+            $('numeroGuia').value.trim() ||
+            $('telefonoCliente').value.trim()
+        );
+    }
+
     async function compartirFotoYMensaje() {
         const datos = obtenerDatosFormulario();
         const foto = archivoCompartible || crearArchivoCompartibleBasico(archivoSeleccionado);
@@ -1078,7 +1086,7 @@ Saludos, Myriedesign`;
                 if (puedeFotoYTexto) {
                     try {
                         await navigator.share(shareConTexto);
-                        if (datos.telefonoWA) registrarEnHistorial(datos);
+                        if (tieneDatosParaHistorial()) registrarEnHistorial(datos);
                         mostrarToast('✅ Foto y mensaje compartidos.', 'success');
                         return;
                     } catch (err) {
@@ -1092,7 +1100,7 @@ Saludos, Myriedesign`;
                 copiarTextoEnSegundoPlano(datos.mensaje);
                 try {
                     await navigator.share({ files: [foto] });
-                    if (datos.telefonoWA) registrarEnHistorial(datos);
+                    if (tieneDatosParaHistorial()) registrarEnHistorial(datos);
                     mostrarToast('✅ Foto compartida. Mensaje copiado para pegar.', 'success');
                     return;
                 } catch (err) {
@@ -1105,6 +1113,7 @@ Saludos, Myriedesign`;
         // Respaldo para navegadores sin Web Share de archivos (ej. escritorio)
         descargarFotoLocal(foto, datos);
         await copiarMensaje();
+        if (tieneDatosParaHistorial()) registrarEnHistorial(datos);
         mostrarToast('📥 Tu navegador no comparte fotos directo: foto descargada y mensaje copiado.');
     }
 
