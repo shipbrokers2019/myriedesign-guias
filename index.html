@@ -27,13 +27,13 @@
         })();
     </script>
     <!-- Estilos locales (funcionan sin conexión) -->
-    <link rel="stylesheet" href="styles.css?v=2.12">
+    <link rel="stylesheet" href="styles.css?v=2.13">
     <!-- Tesseract.js v5 para OCR -->
     <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <!-- HEIC2Any para convertir fotos de iPhone automáticamente -->
     <script defer src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
     <!-- Lógica de la app -->
-    <script defer src="app.js?v=2.12"></script>
+    <script defer src="app.js?v=2.13"></script>
 </head>
 <body>
 
@@ -48,7 +48,7 @@
                     <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
                 </div>
             </div>
-            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.12</span></p>
+            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.13</span></p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
             <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
@@ -73,16 +73,6 @@
                 <button type="button" class="btn-secondary" onclick="guardarAjustes()">💾 Guardar ajustes</button>
             </div>
         </section>
-
-        <!-- Navegación por pestañas -->
-        <nav class="app-tabs" role="tablist" aria-label="Secciones principales">
-            <button type="button" id="tabBtnRegistrar" class="app-tab active" role="tab" aria-selected="true" aria-controls="tabPanelRegistrar" data-tab="registrar" onclick="cambiarPestana('registrar')">
-                📸 Registrar guía
-            </button>
-            <button type="button" id="tabBtnEnvios" class="app-tab" role="tab" aria-selected="false" aria-controls="tabPanelEnvios" data-tab="envios" onclick="cambiarPestana('envios')">
-                📋 Envíos <span id="badgeTabEnvios" class="tab-badge">0</span>
-            </button>
-        </nav>
 
         <!-- Pestaña 1: Registrar guía -->
         <div id="tabPanelRegistrar" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnRegistrar">
@@ -241,6 +231,20 @@
         </section>
         </div>
     </div>
+
+    <!-- Barra de navegación inferior fija -->
+    <nav class="app-tabs" role="tablist" aria-label="Secciones principales">
+        <div class="app-tabs-inner">
+            <button type="button" id="tabBtnRegistrar" class="app-tab active" role="tab" aria-selected="true" aria-controls="tabPanelRegistrar" data-tab="registrar" onclick="cambiarPestana('registrar')">
+                <span class="app-tab-icon" aria-hidden="true">📸</span>
+                <span class="app-tab-label">Registrar</span>
+            </button>
+            <button type="button" id="tabBtnEnvios" class="app-tab" role="tab" aria-selected="false" aria-controls="tabPanelEnvios" data-tab="envios" onclick="cambiarPestana('envios')">
+                <span class="app-tab-icon" aria-hidden="true">📋<span id="badgeTabEnvios" class="tab-badge">0</span></span>
+                <span class="app-tab-label">Envíos</span>
+            </button>
+        </div>
+    </nav>
 
     <!-- Modal para ver foto -->
     <div id="modalImagen" class="modal-overlay hidden" onclick="cerrarImagenCompleta()">

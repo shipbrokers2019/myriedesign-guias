@@ -1238,6 +1238,10 @@ Saludos, Myriedesign`;
         if (destino === 'envios') {
             renderizarHistorial();
         }
+
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'instant' });
+        }
     }
 
     // --- Historial de despachos por día ---
