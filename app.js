@@ -525,6 +525,70 @@ Saludos, Myriedesign`;
         return lista.filter((item) => obtenerFechaISOItem(item) === fechaISO);
     }
 
+    function normalizarItemHistorial(item, indice = 0) {
+        if (!item || typeof item !== 'object') return null;
+        const nombre = typeof item.nombre === 'string' ? item.nombre.trim() : '';
+        const numeroGuia = typeof item.numeroGuia === 'string' ? item.numeroGuia.trim() : '';
+        const telefonoWA = typeof item.telefonoWA === 'string' ? item.telefonoWA.trim() : '';
+        const empresa = typeof item.empresa === 'string' && item.empresa.trim()
+            ? item.empresa.trim()
+            : 'MRW';
+        if (!nombre && !numeroGuia && !telefonoWA) return null;
+
+        const fechaISO = obtenerFechaISOItem(item) || obtenerFechaISODesplazada(0);
+        const idNum = typeof item.id === 'number' && Number.isFinite(item.id)
+            ? item.id
+            : Date.now() + indice;
+
+        return {
+            id: idNum,
+            fecha: formatearFechaLegible(fechaISO) || (typeof item.fecha === 'string' ? item.fecha : ''),
+            fechaISO,
+            hora: typeof item.hora === 'string' && item.hora.trim() ? item.hora.trim() : '00:00',
+            empresa,
+            nombre: nombre || 'Cliente',
+            telefonoWA,
+            numeroGuia,
+            mensaje: typeof item.mensaje === 'string' ? item.mensaje : ''
+        };
+    }
+
+    function claveDedupHistorial(item) {
+        return [
+            obtenerFechaISOItem(item),
+            (item.telefonoWA || '').trim(),
+            (item.nombre || '').trim().toLowerCase(),
+            (item.numeroGuia || '').trim().toUpperCase()
+        ].join('|');
+    }
+
+    function combinarHistoriales(actual, importado) {
+        const base = Array.isArray(actual) ? actual.map((it, i) => normalizarItemHistorial(it, i)).filter(Boolean) : [];
+        const entrantes = Array.isArray(importado) ? importado.map((it, i) => normalizarItemHistorial(it, i + 1000)).filter(Boolean) : [];
+
+        const idsVistos = new Set(base.map((it) => it.id));
+        const clavesVistas = new Set(base.map(claveDedupHistorial));
+        const resultado = base.slice();
+        let agregados = 0;
+
+        for (const item of entrantes) {
+            const clave = claveDedupHistorial(item);
+            if (idsVistos.has(item.id) || clavesVistas.has(clave)) continue;
+            idsVistos.add(item.id);
+            clavesVistas.add(clave);
+            resultado.push(item);
+            agregados += 1;
+        }
+
+        resultado.sort((a, b) => {
+            const cmpFecha = (b.fechaISO || '').localeCompare(a.fechaISO || '');
+            if (cmpFecha !== 0) return cmpFecha;
+            return (b.id || 0) - (a.id || 0);
+        });
+
+        return { lista: resultado.slice(0, 500), agregados };
+    }
+
     // Exportar para Node (pruebas automatizadas)
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {
@@ -541,7 +605,9 @@ Saludos, Myriedesign`;
             obtenerFechaISODesplazada,
             obtenerFechaISOItem,
             formatearFechaLegible,
-            filtrarHistorialPorFecha
+            filtrarHistorialPorFecha,
+            normalizarItemHistorial,
+            combinarHistoriales
         };
         return;
     }
@@ -1150,6 +1216,30 @@ Saludos, Myriedesign`;
         mostrarToast('✨ Listo para la siguiente guía.');
     }
 
+    // --- Navegación por pestañas ---
+
+    let pestanaActiva = 'registrar';
+
+    function cambiarPestana(tab) {
+        const destino = tab === 'envios' ? 'envios' : 'registrar';
+        pestanaActiva = destino;
+
+        const panelRegistrar = $('tabPanelRegistrar');
+        const panelEnvios = $('tabPanelEnvios');
+        if (panelRegistrar) panelRegistrar.classList.toggle('hidden', destino !== 'registrar');
+        if (panelEnvios) panelEnvios.classList.toggle('hidden', destino !== 'envios');
+
+        document.querySelectorAll('.app-tab[data-tab]').forEach((btn) => {
+            const esActiva = btn.getAttribute('data-tab') === destino;
+            btn.classList.toggle('active', esActiva);
+            btn.setAttribute('aria-selected', esActiva ? 'true' : 'false');
+        });
+
+        if (destino === 'envios') {
+            renderizarHistorial();
+        }
+    }
+
     // --- Historial de despachos por día ---
 
     let filtroHistorial = {
@@ -1342,6 +1432,72 @@ Saludos, Myriedesign`;
         }
     }
 
+    function exportarHistorial() {
+        const lista = cargarHistorialCompleto();
+        if (lista.length === 0) {
+            mostrarToast('No hay envíos en el historial para exportar.', 'error');
+            return;
+        }
+        const hoyISO = obtenerFechaISODesplazada(0);
+        const payload = {
+            app: 'myriedesign-guias',
+            version: 1,
+            exportadoEn: new Date().toISOString(),
+            total: lista.length,
+            historial: lista
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = `myriedesign-historial-${hoyISO}.json`;
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        mostrarToast(`✅ Respaldo exportado (${lista.length} envíos).`, 'success');
+    }
+
+    function abrirSelectorImportarHistorial() {
+        const input = $('inputImportarHistorial');
+        if (input) input.click();
+    }
+
+    async function importarHistorialArchivo(event) {
+        const input = event && event.target;
+        const archivo = input && input.files && input.files[0];
+        if (!archivo) return;
+
+        try {
+            const texto = await archivo.text();
+            const parsed = JSON.parse(texto);
+            const registros = Array.isArray(parsed)
+                ? parsed
+                : (parsed && Array.isArray(parsed.historial) ? parsed.historial : null);
+
+            if (!registros) {
+                mostrarToast('El archivo no tiene un formato de respaldo válido.', 'error');
+                return;
+            }
+
+            const actual = cargarHistorialCompleto();
+            const { lista, agregados } = combinarHistoriales(actual, registros);
+            guardarHistorial(lista);
+            filtroHistorial = { modo: 'todos', fechaISO: '' };
+            renderizarHistorial();
+
+            if (agregados > 0) {
+                mostrarToast(`✅ Respaldo importado: ${agregados} envíos nuevos (${lista.length} en total).`, 'success');
+            } else {
+                mostrarToast('ℹ️ Los envíos del respaldo ya estaban en tu historial.');
+            }
+        } catch (_) {
+            mostrarToast('No se pudo leer el archivo. Asegúrate de elegir un respaldo .json.', 'error');
+        } finally {
+            if (input) input.value = '';
+        }
+    }
+
     function actualizarControlesFiltroHistorial(fechaObjetivo) {
         const titulo = $('tituloHistorial');
         const btnLimpiar = $('btnLimpiarHistorial');
@@ -1381,11 +1537,13 @@ Saludos, Myriedesign`;
         const lista = filtrarHistorialPorFecha(todos, fechaObjetivo);
         const ul = $('listaHistorial');
         const badge = $('contadorHistorial');
+        const badgeTab = $('badgeTabEnvios');
         const btnLimpiar = $('btnLimpiarHistorial');
 
         actualizarControlesFiltroHistorial(fechaObjetivo);
 
         badge.textContent = String(lista.length);
+        if (badgeTab) badgeTab.textContent = String(todos.length);
         btnLimpiar.classList.toggle('hidden', lista.length === 0);
         ul.innerHTML = '';
 
@@ -1645,12 +1803,16 @@ Saludos, Myriedesign`;
     root.nuevaGuia = nuevaGuia;
     root.guardarAjustes = guardarAjustes;
     root.restaurarPlantilla = restaurarPlantilla;
+    root.cambiarPestana = cambiarPestana;
     root.seleccionarFiltroHistorial = seleccionarFiltroHistorial;
     root.abrirModalFecha = abrirModalFecha;
     root.cerrarModalFecha = cerrarModalFecha;
     root.aplicarFechaRapidaModal = aplicarFechaRapidaModal;
     root.guardarFechaEnvio = guardarFechaEnvio;
     root.limpiarHistorial = limpiarHistorial;
+    root.exportarHistorial = exportarHistorial;
+    root.abrirSelectorImportarHistorial = abrirSelectorImportarHistorial;
+    root.importarHistorialArchivo = importarHistorialArchivo;
 
     document.addEventListener('DOMContentLoaded', iniciarApp);
 })(typeof window !== 'undefined' ? window : globalThis);
