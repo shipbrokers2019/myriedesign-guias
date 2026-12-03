@@ -27,13 +27,15 @@
         })();
     </script>
     <!-- Estilos locales (funcionan sin conexión) -->
-    <link rel="stylesheet" href="styles.css?v=2.14">
+    <link rel="stylesheet" href="styles.css?v=2.15">
     <!-- Tesseract.js v5 para OCR -->
     <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <!-- HEIC2Any para convertir fotos de iPhone automáticamente -->
     <script defer src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
+    <!-- Sincronización en la nube (Firebase Auth + Firestore) -->
+    <script type="module" src="firebase-sync.js?v=2.15"></script>
     <!-- Lógica de la app -->
-    <script defer src="app.js?v=2.14"></script>
+    <script defer src="app.js?v=2.15"></script>
 </head>
 <body>
 
@@ -48,10 +50,25 @@
                     <button type="button" id="btnToggleAjustes" class="btn-icon-subtle" title="Ajustes y plantilla" aria-label="Ajustes y plantilla">⚙️</button>
                 </div>
             </div>
-            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.14</span></p>
+            <p class="app-subtitle">Lector Inteligente de Guías · <span id="appVersion">v2.15</span></p>
             <button type="button" id="btnInstalar" hidden class="btn-install">📲 Instalar app</button>
             <p id="ayudaInstalar" hidden class="install-hint"></p>
         </header>
+
+        <!-- Barra de respaldo en la nube -->
+        <section id="barraNube" class="cloud-bar" aria-label="Respaldo en la nube">
+            <div class="cloud-bar-info">
+                <span id="puntoNube" class="cloud-dot cloud-dot-off" aria-hidden="true"></span>
+                <div class="cloud-bar-text">
+                    <strong id="estadoNubeTitulo" class="cloud-title">Respaldo en la nube</strong>
+                    <span id="estadoNubeDetalle" class="cloud-sub">Conecta tu cuenta Google para no perder guías</span>
+                </div>
+            </div>
+            <div class="cloud-bar-actions">
+                <button type="button" id="btnIniciarSesionNube" class="btn-cloud-primary" onclick="iniciarSesionNube()">☁️ Conectar</button>
+                <button type="button" id="btnCerrarSesionNube" class="btn-cloud-secondary hidden" onclick="cerrarSesionNube()">Salir</button>
+            </div>
+        </section>
 
         <!-- Panel de Ajustes (oculto por defecto) -->
         <section id="panelAjustes" class="card hidden" aria-label="Ajustes">

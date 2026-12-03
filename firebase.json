@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json",
+    "location": "us-east1"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Myriedesign Guias",
+        "supportEmail": "shipbrokers2019@gmail.com",
+        "authorizedRedirectUris": [
+          "https://myriedesign-guias.firebaseapp.com/__/auth/handler",
+          "https://shipbrokers2019.github.io/myriedesign-guias/",
+          "http://localhost"
+        ]
+      }
+    }
+  }
+}

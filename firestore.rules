@@ -1,0 +1,174 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following per-user data structures
+// authenticated via Firebase Auth (Google Sign-In):
+//
+// Collection: users/{uid}/envios
+// Document ID: {envioId} (stringified numeric timestamp/ID)
+// Fields:
+//   - id: number (required, >= 0, immutable on update) - Unique shipment ID
+//   - fecha: string (optional, size <= 30) - Human-readable date
+//   - fechaISO: string (required, YYYY-MM-DD, size <= 10) - ISO date string
+//   - hora: string (optional, size <= 30) - Human-readable time
+//   - empresa: string (required, 1..50 chars) - Courier name (MRW, ZOOM, etc.)
+//   - nombre: string (required, 1..200 chars) - Recipient name
+//   - telefonoWA: string (optional, size <= 30) - Normalized WhatsApp phone
+//   - numeroGuia: string (optional, size <= 100) - Tracking/guide number
+//   - mensaje: string (optional, size <= 5000) - Generated WhatsApp message
+//   - tieneFoto: bool (required) - Whether an associated photo exists
+//   - updatedAt: number (required, >= 0) - Last update epoch ms
+//
+// Collection: users/{uid}/fotos
+// Document ID: {envioId} (matches shipment ID)
+// Fields:
+//   - id: number (required, >= 0, immutable on update) - Shipment ID
+//   - dataUrl: string (required, size <= 950000, must start with 'data:image/') - Compressed image data URL
+//   - guardadoEn: number (required, >= 0) - Saved epoch ms
+//
+// Collection: users/{uid}/ajustes
+// Document ID: 'config' (singleton document per user)
+// Fields:
+//   - telefonoPropio: string (optional, size <= 30) - User's own phone to exclude from OCR
+//   - plantilla: string (optional, size <= 5000) - Custom WhatsApp message template
+//   - updatedAt: number (required, >= 0) - Last update epoch ms
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped by uid
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Validate that the document contains all required fields
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that specified immutable fields have not been modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required string field's type and length bounds
+    function isValidString(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate an optional string field (if present, must be string within bounds)
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate a non-negative number
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH create and update)
+    // ===============================================================
+
+    function isValidEnvio(data) {
+      return hasOnlyAllowedFields([
+               'id', 'fecha', 'fechaISO', 'hora', 'empresa', 'nombre',
+               'telefonoWA', 'numeroGuia', 'mensaje', 'tieneFoto', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'id', 'fechaISO', 'empresa', 'nombre', 'tieneFoto', 'updatedAt'
+             ]) &&
+             isNonNegativeNumber(data.id) &&
+             isValidOptionalString('fecha', 0, 30) &&
+             isValidString('fechaISO', 1, 10) &&
+             data.fechaISO.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             isValidOptionalString('hora', 0, 30) &&
+             isValidString('empresa', 1, 50) &&
+             isValidString('nombre', 1, 200) &&
+             isValidOptionalString('telefonoWA', 0, 30) &&
+             isValidOptionalString('numeroGuia', 0, 100) &&
+             isValidOptionalString('mensaje', 0, 5000) &&
+             data.tieneFoto is bool &&
+             isNonNegativeNumber(data.updatedAt);
+    }
+
+    function isValidFoto(data) {
+      return hasOnlyAllowedFields(['id', 'dataUrl', 'guardadoEn']) &&
+             hasRequiredFields(['id', 'dataUrl', 'guardadoEn']) &&
+             isNonNegativeNumber(data.id) &&
+             isValidString('dataUrl', 12, 950000) &&
+             data.dataUrl.matches('^data:image/.*') &&
+             isNonNegativeNumber(data.guardadoEn);
+    }
+
+    function isValidAjustesConfig(data) {
+      return hasOnlyAllowedFields(['telefonoPropio', 'plantilla', 'updatedAt']) &&
+             hasRequiredFields(['updatedAt']) &&
+             isValidOptionalString('telefonoPropio', 0, 30) &&
+             isValidOptionalString('plantilla', 0, 5000) &&
+             isNonNegativeNumber(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid}/envios/{envioId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidEnvio(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       isValidEnvio(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/fotos/{envioId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidFoto(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       isValidFoto(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/ajustes/{docId} {
+      allow read: if isOwner(uid) && docId == 'config';
+      allow create: if isOwner(uid) &&
+                       docId == 'config' &&
+                       isValidAjustesConfig(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       docId == 'config' &&
+                       isValidAjustesConfig(request.resource.data);
+      allow delete: if isOwner(uid) && docId == 'config';
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

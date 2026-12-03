@@ -1272,8 +1272,18 @@ Saludos, Myriedesign`;
         return fotosDbPromise;
     }
 
-    async function guardarFotoHistorialDB(id, dataUrl) {
+    function obtenerNube() {
+        return root.NubeMyriedesign || null;
+    }
+
+    async function guardarFotoHistorialDB(id, dataUrl, sincronizarNube = true) {
         if (!dataUrl || id === null || id === undefined) return false;
+        if (sincronizarNube) {
+            const nube = obtenerNube();
+            if (nube && nube.obtenerUsuario()) {
+                nube.guardarFoto(id, dataUrl);
+            }
+        }
         const db = await abrirDBFotos();
         if (!db) return false;
         return new Promise((resolve) => {
@@ -1294,20 +1304,36 @@ Saludos, Myriedesign`;
 
     async function obtenerFotoHistorialDB(id) {
         const db = await abrirDBFotos();
-        if (!db) return '';
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction(FOTOS_STORE_NAME, 'readonly');
-                const req = tx.objectStore(FOTOS_STORE_NAME).get(Number(id));
-                req.onsuccess = () => resolve(req.result && req.result.dataUrl ? req.result.dataUrl : '');
-                req.onerror = () => resolve('');
-            } catch (_) {
-                resolve('');
+        let local = '';
+        if (db) {
+            local = await new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(FOTOS_STORE_NAME, 'readonly');
+                    const req = tx.objectStore(FOTOS_STORE_NAME).get(Number(id));
+                    req.onsuccess = () => resolve(req.result && req.result.dataUrl ? req.result.dataUrl : '');
+                    req.onerror = () => resolve('');
+                } catch (_) {
+                    resolve('');
+                }
+            });
+        }
+        if (local) return local;
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            const remota = await nube.obtenerFoto(id);
+            if (remota) {
+                guardarFotoHistorialDB(id, remota, false);
+                return remota;
             }
-        });
+        }
+        return '';
     }
 
     async function eliminarFotoHistorialDB(id) {
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            nube.eliminarFoto(id);
+        }
         const db = await abrirDBFotos();
         if (!db) return;
         return new Promise((resolve) => {
@@ -1324,6 +1350,10 @@ Saludos, Myriedesign`;
 
     async function eliminarVariasFotosHistorialDB(ids) {
         if (!Array.isArray(ids) || ids.length === 0) return;
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            nube.eliminarVariasFotos(ids);
+        }
         const db = await abrirDBFotos();
         if (!db) return;
         return new Promise((resolve) => {
@@ -1356,26 +1386,34 @@ Saludos, Myriedesign`;
 
     async function obtenerTodasFotosHistorialDB() {
         const db = await abrirDBFotos();
-        if (!db) return {};
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction(FOTOS_STORE_NAME, 'readonly');
-                const req = tx.objectStore(FOTOS_STORE_NAME).getAll();
-                req.onsuccess = () => {
-                    const mapa = {};
-                    const filas = Array.isArray(req.result) ? req.result : [];
-                    filas.forEach((fila) => {
-                        if (fila && fila.id !== undefined && fila.dataUrl) {
-                            mapa[String(fila.id)] = fila.dataUrl;
-                        }
-                    });
-                    resolve(mapa);
-                };
-                req.onerror = () => resolve({});
-            } catch (_) {
-                resolve({});
-            }
-        });
+        let mapa = {};
+        if (db) {
+            mapa = await new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(FOTOS_STORE_NAME, 'readonly');
+                    const req = tx.objectStore(FOTOS_STORE_NAME).getAll();
+                    req.onsuccess = () => {
+                        const res = {};
+                        const filas = Array.isArray(req.result) ? req.result : [];
+                        filas.forEach((fila) => {
+                            if (fila && fila.id !== undefined && fila.dataUrl) {
+                                res[String(fila.id)] = fila.dataUrl;
+                            }
+                        });
+                        resolve(res);
+                    };
+                    req.onerror = () => resolve({});
+                } catch (_) {
+                    resolve({});
+                }
+            });
+        }
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            const remotas = await nube.obtenerTodasFotos();
+            return { ...remotas, ...mapa };
+        }
+        return mapa;
     }
 
     function comprimirDataUrlParaHistorial(dataUrl) {
@@ -1506,13 +1544,23 @@ Saludos, Myriedesign`;
             telefonoWA: datos.telefonoWA,
             numeroGuia: datos.numeroGuia,
             mensaje: datos.mensaje,
-            tieneFoto
+            tieneFoto,
+            updatedAt: Date.now()
         };
 
         // Evitar duplicado inmediato si se reenvía al mismo cliente+teléfono el mismo día
         const filtrada = lista.filter((item) => !esDuplicado(item));
         filtrada.unshift(entrada);
         guardarHistorial(filtrada);
+
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            const idsDuplicados = duplicadosPrevios.map((item) => item.id).filter((id) => id !== entrada.id);
+            nube.guardarEnvio(entrada);
+            if (idsDuplicados.length > 0) {
+                nube.eliminarVariosEnvios(idsDuplicados);
+            }
+        }
 
         // Guardar la imagen asociada en IndexedDB (o migrar la foto previa si se reenvió sin cambiarla)
         if (imagenCaptura) {
@@ -1593,15 +1641,24 @@ Saludos, Myriedesign`;
             mostrarToast('Elige una fecha válida.', 'error');
             return;
         }
+        let actualizado = null;
         const lista = cargarHistorialCompleto().map((item) => {
             if (item.id !== idEnvioEditandoFecha) return item;
-            return {
+            actualizado = {
                 ...item,
                 fechaISO: nuevaFechaISO,
-                fecha: formatearFechaLegible(nuevaFechaISO)
+                fecha: formatearFechaLegible(nuevaFechaISO),
+                updatedAt: Date.now()
             };
+            return actualizado;
         });
         guardarHistorial(lista);
+        if (actualizado) {
+            const nube = obtenerNube();
+            if (nube && nube.obtenerUsuario()) {
+                nube.guardarEnvio(actualizado);
+            }
+        }
         cerrarModalFecha();
         renderizarHistorial();
         mostrarToast(`📅 Fecha cambiada al ${formatearFechaLegible(nuevaFechaISO)}.`, 'success');
@@ -1611,6 +1668,10 @@ Saludos, Myriedesign`;
         const lista = cargarHistorialCompleto().filter((item) => item.id !== id);
         guardarHistorial(lista);
         eliminarFotoHistorialDB(id);
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            nube.eliminarEnvio(id);
+        }
         renderizarHistorial();
     }
 
@@ -1635,14 +1696,25 @@ Saludos, Myriedesign`;
 
     function limpiarHistorial() {
         const fechaObjetivo = obtenerFechaFiltroActual();
+        const nube = obtenerNube();
         if (!fechaObjetivo) {
             if (!window.confirm('¿Seguro que deseas borrar todo el historial de todos los días?')) {
                 return;
             }
             localStorage.removeItem(STORAGE_KEYS.HISTORIAL);
             limpiarTodasFotosHistorialDB();
+            if (nube && nube.obtenerUsuario()) {
+                nube.limpiarTodosEnvios();
+            }
             renderizarHistorial();
             mostrarToast('Historial completo limpiado.');
+            return;
+        }
+
+        const etiquetaDia = filtroHistorial.modo === 'hoy'
+            ? 'hoy'
+            : (filtroHistorial.modo === 'ayer' ? 'ayer' : `el ${formatearFechaLegible(fechaObjetivo)}`);
+        if (!window.confirm(`¿Seguro que deseas borrar todos los envíos de ${etiquetaDia}?`)) {
             return;
         }
 
@@ -1655,6 +1727,9 @@ Saludos, Myriedesign`;
         );
         guardarHistorial(restantes);
         eliminarVariasFotosHistorialDB(idsEliminados);
+        if (nube && nube.obtenerUsuario() && idsEliminados.length > 0) {
+            nube.eliminarVariosEnvios(idsEliminados);
+        }
         renderizarHistorial();
 
         if (filtroHistorial.modo === 'hoy') {
@@ -1753,6 +1828,10 @@ Saludos, Myriedesign`;
             }
 
             guardarHistorial(lista);
+            const nube = obtenerNube();
+            if (nube && nube.obtenerUsuario()) {
+                nube.guardarVariosEnvios(lista);
+            }
             filtroHistorial = { modo: 'todos', fechaISO: '' };
             renderizarHistorial();
 
@@ -1930,6 +2009,11 @@ Saludos, Myriedesign`;
         const plantilla = $('plantillaMensaje').value.trim() || PLANTILLA_DEFAULT;
         localStorage.setItem(STORAGE_KEYS.PLANTILLA, plantilla);
 
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            nube.guardarAjustes({ telefonoPropio: propio, plantilla });
+        }
+
         mensajeEditadoManualmente = false;
         actualizarVistaPreviaMensaje(true);
         mostrarToast('✅ Ajustes guardados.', 'success');
@@ -1938,6 +2022,10 @@ Saludos, Myriedesign`;
     function restaurarPlantilla() {
         $('plantillaMensaje').value = PLANTILLA_DEFAULT;
         localStorage.removeItem(STORAGE_KEYS.PLANTILLA);
+        const nube = obtenerNube();
+        if (nube && nube.obtenerUsuario()) {
+            nube.guardarAjustes({ telefonoPropio: obtenerTelefonoPropio(), plantilla: PLANTILLA_DEFAULT });
+        }
         mensajeEditadoManualmente = false;
         actualizarVistaPreviaMensaje(true);
         mostrarToast('Plantilla original restaurada.');
@@ -2003,10 +2091,19 @@ Saludos, Myriedesign`;
                 return;
             }
 
-            const lista = cargarHistorialCompleto().map((item) => (
-                item.id === idDestino ? { ...item, tieneFoto: true } : item
-            ));
+            let envioActualizado = null;
+            const lista = cargarHistorialCompleto().map((item) => {
+                if (item.id !== idDestino) return item;
+                envioActualizado = { ...item, tieneFoto: true, updatedAt: Date.now() };
+                return envioActualizado;
+            });
             guardarHistorial(lista);
+            if (envioActualizado) {
+                const nube = obtenerNube();
+                if (nube && nube.obtenerUsuario()) {
+                    nube.guardarEnvio(envioActualizado);
+                }
+            }
             renderizarHistorial();
 
             if (idEnvioViendoFoto === idDestino && !$('modalImagen').classList.contains('hidden')) {
@@ -2144,6 +2241,161 @@ Saludos, Myriedesign`;
         }
     }
 
+    // --- Sincronización en la nube (Firebase) ---
+
+    let integracionNubeActiva = false;
+    let pendienteFusionInicialNube = false;
+
+    function actualizarUINube(user, estado = '', detalle = '') {
+        const punto = $('puntoNube');
+        const titulo = $('estadoNubeTitulo');
+        const sub = $('estadoNubeDetalle');
+        const btnConectar = $('btnIniciarSesionNube');
+        const btnSalir = $('btnCerrarSesionNube');
+        if (!punto || !titulo || !sub) return;
+
+        punto.className = 'cloud-dot';
+
+        if (!user) {
+            punto.classList.add('cloud-dot-off');
+            titulo.textContent = 'Respaldo en la nube desactivado';
+            sub.textContent = 'Conecta tu cuenta Google para no perder guías';
+            if (btnConectar) btnConectar.classList.remove('hidden');
+            if (btnSalir) btnSalir.classList.add('hidden');
+            return;
+        }
+
+        if (btnConectar) btnConectar.classList.add('hidden');
+        if (btnSalir) btnSalir.classList.remove('hidden');
+
+        const correo = user.email || user.displayName || 'Cuenta Google';
+        titulo.textContent = `☁️ ${correo}`;
+
+        if (estado === 'syncing') {
+            punto.classList.add('cloud-dot-syncing');
+            sub.textContent = 'Sincronizando guías...';
+        } else if (estado === 'offline') {
+            punto.classList.add('cloud-dot-syncing');
+            sub.textContent = 'Sin conexión · se subirá al reconectar';
+        } else if (estado === 'error') {
+            punto.classList.add('cloud-dot-error');
+            sub.textContent = detalle ? `Error de sincronización (${detalle})` : 'Error de sincronización';
+        } else {
+            punto.classList.add('cloud-dot-ok');
+            sub.textContent = 'Sincronizado automáticamente en la nube';
+        }
+    }
+
+    async function iniciarSesionNube() {
+        const nube = obtenerNube();
+        if (!nube) {
+            mostrarToast('El módulo de nube aún está cargando. Intenta de nuevo en un segundo.', 'error');
+            return;
+        }
+        const res = await nube.iniciarSesionGoogle();
+        if (res && res.ok) {
+            if (!res.redirect) {
+                mostrarToast('✅ Conectado a la nube. Tus guías ya se respaldan automáticamente.', 'success');
+            }
+            return;
+        }
+        if (res && res.cancelled) return;
+        if (res && res.code === 'auth/unauthorized-domain') {
+            mostrarToast('Dominio no autorizado en Firebase Auth. Agrégalo en la consola.', 'error');
+            return;
+        }
+        mostrarToast('No se pudo iniciar sesión con Google. Intenta de nuevo.', 'error');
+    }
+
+    async function cerrarSesionNube() {
+        const nube = obtenerNube();
+        if (!nube) return;
+        if (!window.confirm('¿Desconectar respaldo en la nube en este dispositivo? Tus guías seguirán guardadas en tu cuenta Google.')) {
+            return;
+        }
+        await nube.cerrarSesion();
+        mostrarToast('Sesión en la nube cerrada.');
+    }
+
+    async function sincronizarAjustesConNube(nube) {
+        const remotos = await nube.obtenerAjustes();
+        if (remotos && typeof remotos === 'object') {
+            if (typeof remotos.telefonoPropio === 'string' && remotos.telefonoPropio) {
+                localStorage.setItem(STORAGE_KEYS.TELEFONO_PROPIO, remotos.telefonoPropio);
+            }
+            if (typeof remotos.plantilla === 'string' && remotos.plantilla.trim()) {
+                localStorage.setItem(STORAGE_KEYS.PLANTILLA, remotos.plantilla);
+            }
+            cargarAjustes();
+            actualizarVistaPreviaMensaje(true);
+        } else {
+            const propio = obtenerTelefonoPropio();
+            const plantilla = obtenerPlantillaGuardada();
+            if (propio || plantilla !== PLANTILLA_DEFAULT) {
+                nube.guardarAjustes({ telefonoPropio: propio, plantilla });
+            }
+        }
+    }
+
+    async function subirLocalesFaltantesANube(nube, listaLocal, listaNube) {
+        if (!Array.isArray(listaLocal) || listaLocal.length === 0) return;
+        const idsNube = new Set(listaNube.map((it) => String(it.id)));
+        const faltantes = listaLocal.filter((it) => !idsNube.has(String(it.id)));
+        if (faltantes.length === 0) return;
+        await nube.guardarVariosEnvios(faltantes);
+        for (const item of faltantes) {
+            if (item.tieneFoto) {
+                const fotoLocal = await obtenerFotoHistorialDB(item.id);
+                if (fotoLocal) {
+                    await nube.guardarFoto(item.id, fotoLocal);
+                }
+            }
+        }
+    }
+
+    function iniciarIntegracionNube() {
+        if (integracionNubeActiva) return;
+        const nube = obtenerNube();
+        if (!nube) {
+            window.addEventListener('nube-myriedesign-lista', iniciarIntegracionNube, { once: true });
+            return;
+        }
+        integracionNubeActiva = true;
+
+        nube.alCambiarUsuario((user) => {
+            actualizarUINube(user, nube.obtenerEstado());
+            if (user) {
+                pendienteFusionInicialNube = true;
+                sincronizarAjustesConNube(nube);
+            } else {
+                pendienteFusionInicialNube = false;
+            }
+        });
+
+        nube.alCambiarEstado((estado, detalle) => {
+            actualizarUINube(nube.obtenerUsuario(), estado, detalle);
+        });
+
+        nube.alRecibirEnvios((listaNube) => {
+            if (!nube.obtenerUsuario()) return;
+            if (pendienteFusionInicialNube) {
+                pendienteFusionInicialNube = false;
+                const local = cargarHistorialCompleto();
+                const { lista } = combinarHistoriales(listaNube, local);
+                guardarHistorial(lista);
+                renderizarHistorial();
+                subirLocalesFaltantesANube(nube, local, listaNube);
+                return;
+            }
+            const normalizada = listaNube
+                .map((it, i) => normalizarItemHistorial(it, i))
+                .filter(Boolean)
+                .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+            guardarHistorial(normalizada);
+            renderizarHistorial();
+        });
+    }
+
     // --- Inicialización PWA y eventos ---
 
     function iniciarApp() {
@@ -2151,6 +2403,7 @@ Saludos, Myriedesign`;
         cargarAjustes();
         actualizarVistaPreviaMensaje(true);
         renderizarHistorial();
+        iniciarIntegracionNube();
 
         ['empresa', 'nombreCliente', 'numeroGuia'].forEach((id) => {
             $(id).addEventListener('input', () => actualizarVistaPreviaMensaje());
@@ -2245,6 +2498,8 @@ Saludos, Myriedesign`;
     root.exportarHistorial = exportarHistorial;
     root.abrirSelectorImportarHistorial = abrirSelectorImportarHistorial;
     root.importarHistorialArchivo = importarHistorialArchivo;
+    root.iniciarSesionNube = iniciarSesionNube;
+    root.cerrarSesionNube = cerrarSesionNube;
 
     document.addEventListener('DOMContentLoaded', iniciarApp);
 })(typeof window !== 'undefined' ? window : globalThis);
