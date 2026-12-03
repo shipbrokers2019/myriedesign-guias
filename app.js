@@ -549,7 +549,8 @@ Saludos, Myriedesign`;
             nombre: nombre || 'Cliente',
             telefonoWA,
             numeroGuia,
-            mensaje: typeof item.mensaje === 'string' ? item.mensaje : ''
+            mensaje: typeof item.mensaje === 'string' ? item.mensaje : '',
+            tieneFoto: Boolean(item.tieneFoto)
         };
     }
 
@@ -1244,6 +1245,204 @@ Saludos, Myriedesign`;
         }
     }
 
+    // --- Almacenamiento de fotos de guías en IndexedDB ---
+
+    const FOTOS_DB_NAME = 'myriedesign_fotos_db';
+    const FOTOS_STORE_NAME = 'guias';
+    let fotosDbPromise = null;
+
+    function abrirDBFotos() {
+        if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+        if (fotosDbPromise) return fotosDbPromise;
+        fotosDbPromise = new Promise((resolve) => {
+            try {
+                const req = indexedDB.open(FOTOS_DB_NAME, 1);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(FOTOS_STORE_NAME)) {
+                        db.createObjectStore(FOTOS_STORE_NAME, { keyPath: 'id' });
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+            } catch (_) {
+                resolve(null);
+            }
+        });
+        return fotosDbPromise;
+    }
+
+    async function guardarFotoHistorialDB(id, dataUrl) {
+        if (!dataUrl || id === null || id === undefined) return false;
+        const db = await abrirDBFotos();
+        if (!db) return false;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(FOTOS_STORE_NAME, 'readwrite');
+                tx.objectStore(FOTOS_STORE_NAME).put({
+                    id: Number(id),
+                    dataUrl,
+                    guardadoEn: Date.now()
+                });
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+            } catch (_) {
+                resolve(false);
+            }
+        });
+    }
+
+    async function obtenerFotoHistorialDB(id) {
+        const db = await abrirDBFotos();
+        if (!db) return '';
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(FOTOS_STORE_NAME, 'readonly');
+                const req = tx.objectStore(FOTOS_STORE_NAME).get(Number(id));
+                req.onsuccess = () => resolve(req.result && req.result.dataUrl ? req.result.dataUrl : '');
+                req.onerror = () => resolve('');
+            } catch (_) {
+                resolve('');
+            }
+        });
+    }
+
+    async function eliminarFotoHistorialDB(id) {
+        const db = await abrirDBFotos();
+        if (!db) return;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(FOTOS_STORE_NAME, 'readwrite');
+                tx.objectStore(FOTOS_STORE_NAME).delete(Number(id));
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            } catch (_) {
+                resolve();
+            }
+        });
+    }
+
+    async function eliminarVariasFotosHistorialDB(ids) {
+        if (!Array.isArray(ids) || ids.length === 0) return;
+        const db = await abrirDBFotos();
+        if (!db) return;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(FOTOS_STORE_NAME, 'readwrite');
+                const store = tx.objectStore(FOTOS_STORE_NAME);
+                ids.forEach((id) => store.delete(Number(id)));
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            } catch (_) {
+                resolve();
+            }
+        });
+    }
+
+    async function limpiarTodasFotosHistorialDB() {
+        const db = await abrirDBFotos();
+        if (!db) return;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(FOTOS_STORE_NAME, 'readwrite');
+                tx.objectStore(FOTOS_STORE_NAME).clear();
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            } catch (_) {
+                resolve();
+            }
+        });
+    }
+
+    async function obtenerTodasFotosHistorialDB() {
+        const db = await abrirDBFotos();
+        if (!db) return {};
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(FOTOS_STORE_NAME, 'readonly');
+                const req = tx.objectStore(FOTOS_STORE_NAME).getAll();
+                req.onsuccess = () => {
+                    const mapa = {};
+                    const filas = Array.isArray(req.result) ? req.result : [];
+                    filas.forEach((fila) => {
+                        if (fila && fila.id !== undefined && fila.dataUrl) {
+                            mapa[String(fila.id)] = fila.dataUrl;
+                        }
+                    });
+                    resolve(mapa);
+                };
+                req.onerror = () => resolve({});
+            } catch (_) {
+                resolve({});
+            }
+        });
+    }
+
+    function comprimirDataUrlParaHistorial(dataUrl) {
+        return new Promise((resolve) => {
+            if (!dataUrl) {
+                resolve('');
+                return;
+            }
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const maxLado = 1280;
+                    let ancho = img.naturalWidth || img.width;
+                    let alto = img.naturalHeight || img.height;
+                    if (ancho > maxLado || alto > maxLado) {
+                        const escala = maxLado / Math.max(ancho, alto);
+                        ancho = Math.round(ancho * escala);
+                        alto = Math.round(alto * escala);
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = ancho;
+                    canvas.height = alto;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, ancho, alto);
+                    resolve(canvas.toDataURL('image/jpeg', 0.78));
+                } catch (_) {
+                    resolve(dataUrl);
+                }
+            };
+            img.onerror = () => resolve(dataUrl);
+            img.src = dataUrl;
+        });
+    }
+
+    async function leerArchivoImagenComoDataUrl(archivo) {
+        if (!archivo) return '';
+        let archivoFinal = archivo;
+        const esHeic = archivo.name.toLowerCase().endsWith('.heic') ||
+            archivo.name.toLowerCase().endsWith('.heif') ||
+            archivo.type === 'image/heic' ||
+            archivo.type === 'image/heif';
+
+        if (esHeic) {
+            if (typeof heic2any === 'undefined') {
+                throw new Error('No se pudo convertir la foto HEIC sin conexión.');
+            }
+            const resultadoHeic = await heic2any({
+                blob: archivo,
+                toType: 'image/jpeg',
+                quality: 0.85
+            });
+            const blobFinal = Array.isArray(resultadoHeic) ? resultadoHeic[0] : resultadoHeic;
+            archivoFinal = new File(
+                [blobFinal],
+                archivo.name.replace(/\.[^/.]+$/, '.jpg'),
+                { type: 'image/jpeg' }
+            );
+        }
+
+        return new Promise((resolve, reject) => {
+            const lector = new FileReader();
+            lector.onload = (e) => resolve(e.target.result || '');
+            lector.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+            lector.readAsDataURL(archivoFinal);
+        });
+    }
+
     // --- Historial de despachos por día ---
 
     let filtroHistorial = {
@@ -1284,6 +1483,19 @@ Saludos, Myriedesign`;
         const fechaISO = /^\d{4}-\d{2}-\d{2}$/.test(fechaPersonalizadaISO)
             ? fechaPersonalizadaISO
             : formatearFechaISO(ahora);
+        const imagenCaptura = urlImagenActual || '';
+
+        const esDuplicado = (item) => (
+            obtenerFechaISOItem(item) === fechaISO &&
+            item.telefonoWA === datos.telefonoWA &&
+            item.nombre === datos.nombre &&
+            item.numeroGuia === datos.numeroGuia
+        );
+
+        const duplicadosPrevios = lista.filter(esDuplicado);
+        const previoConFoto = duplicadosPrevios.find((item) => item.tieneFoto);
+        const tieneFoto = Boolean(imagenCaptura || previoConFoto);
+
         const entrada = {
             id: Date.now(),
             fecha: formatearFechaLegible(fechaISO) || ahora.toLocaleDateString('es-VE'),
@@ -1293,17 +1505,28 @@ Saludos, Myriedesign`;
             nombre: datos.nombre,
             telefonoWA: datos.telefonoWA,
             numeroGuia: datos.numeroGuia,
-            mensaje: datos.mensaje
+            mensaje: datos.mensaje,
+            tieneFoto
         };
+
         // Evitar duplicado inmediato si se reenvía al mismo cliente+teléfono el mismo día
-        const filtrada = lista.filter((item) => !(
-            obtenerFechaISOItem(item) === fechaISO &&
-            item.telefonoWA === entrada.telefonoWA &&
-            item.nombre === entrada.nombre &&
-            item.numeroGuia === entrada.numeroGuia
-        ));
+        const filtrada = lista.filter((item) => !esDuplicado(item));
         filtrada.unshift(entrada);
         guardarHistorial(filtrada);
+
+        // Guardar la imagen asociada en IndexedDB (o migrar la foto previa si se reenvió sin cambiarla)
+        if (imagenCaptura) {
+            const idsAnteriores = duplicadosPrevios.map((item) => item.id).filter((id) => id !== entrada.id);
+            comprimirDataUrlParaHistorial(imagenCaptura)
+                .then((comprimida) => guardarFotoHistorialDB(entrada.id, comprimida))
+                .then(() => eliminarVariasFotosHistorialDB(idsAnteriores));
+        } else if (previoConFoto && previoConFoto.id !== entrada.id) {
+            const idsAnteriores = duplicadosPrevios.map((item) => item.id).filter((id) => id !== entrada.id);
+            obtenerFotoHistorialDB(previoConFoto.id)
+                .then((fotoPrevia) => fotoPrevia ? guardarFotoHistorialDB(entrada.id, fotoPrevia) : false)
+                .then(() => eliminarVariasFotosHistorialDB(idsAnteriores));
+        }
+
         if (!fechaPersonalizadaISO && filtroHistorial.modo !== 'todos') {
             filtroHistorial = { modo: 'hoy', fechaISO: '' };
         }
@@ -1387,6 +1610,7 @@ Saludos, Myriedesign`;
     function eliminarDeHistorial(id) {
         const lista = cargarHistorialCompleto().filter((item) => item.id !== id);
         guardarHistorial(lista);
+        eliminarFotoHistorialDB(id);
         renderizarHistorial();
     }
 
@@ -1416,15 +1640,21 @@ Saludos, Myriedesign`;
                 return;
             }
             localStorage.removeItem(STORAGE_KEYS.HISTORIAL);
+            limpiarTodasFotosHistorialDB();
             renderizarHistorial();
             mostrarToast('Historial completo limpiado.');
             return;
         }
 
-        const restantes = cargarHistorialCompleto().filter(
+        const todos = cargarHistorialCompleto();
+        const idsEliminados = todos
+            .filter((item) => obtenerFechaISOItem(item) === fechaObjetivo)
+            .map((item) => item.id);
+        const restantes = todos.filter(
             (item) => obtenerFechaISOItem(item) !== fechaObjetivo
         );
         guardarHistorial(restantes);
+        eliminarVariasFotosHistorialDB(idsEliminados);
         renderizarHistorial();
 
         if (filtroHistorial.modo === 'hoy') {
@@ -1436,19 +1666,28 @@ Saludos, Myriedesign`;
         }
     }
 
-    function exportarHistorial() {
+    async function exportarHistorial() {
         const lista = cargarHistorialCompleto();
         if (lista.length === 0) {
             mostrarToast('No hay envíos en el historial para exportar.', 'error');
             return;
         }
         const hoyISO = obtenerFechaISODesplazada(0);
+        const todasLasFotos = await obtenerTodasFotosHistorialDB();
+        const fotosExportadas = {};
+        lista.forEach((item) => {
+            const clave = String(item.id);
+            if (todasLasFotos[clave]) {
+                fotosExportadas[clave] = todasLasFotos[clave];
+            }
+        });
         const payload = {
             app: 'myriedesign-guias',
-            version: 1,
+            version: 2,
             exportadoEn: new Date().toISOString(),
             total: lista.length,
-            historial: lista
+            historial: lista,
+            fotos: fotosExportadas
         };
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -1459,7 +1698,9 @@ Saludos, Myriedesign`;
         enlace.click();
         enlace.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        mostrarToast(`✅ Respaldo exportado (${lista.length} envíos).`, 'success');
+        const totalFotos = Object.keys(fotosExportadas).length;
+        const detalleFotos = totalFotos > 0 ? ` y ${totalFotos} fotos` : '';
+        mostrarToast(`✅ Respaldo exportado (${lista.length} envíos${detalleFotos}).`, 'success');
     }
 
     function abrirSelectorImportarHistorial() {
@@ -1478,14 +1719,39 @@ Saludos, Myriedesign`;
             const registros = Array.isArray(parsed)
                 ? parsed
                 : (parsed && Array.isArray(parsed.historial) ? parsed.historial : null);
+            const fotosImportadas = (parsed && parsed.fotos && typeof parsed.fotos === 'object')
+                ? parsed.fotos
+                : {};
 
             if (!registros) {
                 mostrarToast('El archivo no tiene un formato de respaldo válido.', 'error');
                 return;
             }
 
+            const registrosConEstadoFoto = registros.map((reg) => {
+                if (!reg || typeof reg !== 'object') return reg;
+                const clave = reg.id !== undefined ? String(reg.id) : '';
+                return {
+                    ...reg,
+                    tieneFoto: Boolean(clave && fotosImportadas[clave])
+                };
+            });
+
             const actual = cargarHistorialCompleto();
-            const { lista, agregados } = combinarHistoriales(actual, registros);
+            const { lista, agregados } = combinarHistoriales(actual, registrosConEstadoFoto);
+
+            // Restaurar fotos importadas en IndexedDB para los registros que las traigan
+            const idsPresentes = new Set(lista.map((item) => String(item.id)));
+            const promesasFotos = [];
+            Object.keys(fotosImportadas).forEach((clave) => {
+                if (idsPresentes.has(clave) && typeof fotosImportadas[clave] === 'string' && fotosImportadas[clave].startsWith('data:image/')) {
+                    promesasFotos.push(guardarFotoHistorialDB(Number(clave), fotosImportadas[clave]));
+                }
+            });
+            if (promesasFotos.length > 0) {
+                await Promise.all(promesasFotos);
+            }
+
             guardarHistorial(lista);
             filtroHistorial = { modo: 'todos', fechaISO: '' };
             renderizarHistorial();
@@ -1599,6 +1865,7 @@ Saludos, Myriedesign`;
                 btnReenviar.type = 'button';
                 btnReenviar.className = 'btn-mini';
                 btnReenviar.title = 'Abrir WhatsApp de nuevo';
+                btnReenviar.setAttribute('aria-label', 'Abrir WhatsApp de nuevo');
                 btnReenviar.textContent = '💬';
                 btnReenviar.onclick = () => {
                     window.open(`https://wa.me/${item.telefonoWA}?text=${encodeURIComponent(item.mensaje)}`, '_blank');
@@ -1606,10 +1873,28 @@ Saludos, Myriedesign`;
                 acciones.appendChild(btnReenviar);
             }
 
+            const btnFoto = document.createElement('button');
+            btnFoto.type = 'button';
+            if (item.tieneFoto) {
+                btnFoto.className = 'btn-mini btn-mini-photo';
+                btnFoto.title = 'Ver imagen de la guía';
+                btnFoto.setAttribute('aria-label', 'Ver imagen de la guía');
+                btnFoto.textContent = '🖼️';
+                btnFoto.onclick = () => verFotoDeHistorial(item.id);
+            } else {
+                btnFoto.className = 'btn-mini btn-mini-photo-empty';
+                btnFoto.title = 'Anexar imagen de la guía';
+                btnFoto.setAttribute('aria-label', 'Anexar imagen de la guía');
+                btnFoto.textContent = '📷';
+                btnFoto.onclick = () => abrirSelectorFotoHistorial(item.id);
+            }
+            acciones.appendChild(btnFoto);
+
             const btnFecha = document.createElement('button');
             btnFecha.type = 'button';
             btnFecha.className = 'btn-mini';
             btnFecha.title = 'Cambiar fecha del envío';
+            btnFecha.setAttribute('aria-label', 'Cambiar fecha del envío');
             btnFecha.textContent = '📅';
             btnFecha.onclick = () => abrirModalFecha(item.id);
 
@@ -1617,6 +1902,7 @@ Saludos, Myriedesign`;
             btnBorrar.type = 'button';
             btnBorrar.className = 'btn-mini';
             btnBorrar.title = 'Quitar del historial';
+            btnBorrar.setAttribute('aria-label', 'Quitar del historial');
             btnBorrar.textContent = '🗑️';
             btnBorrar.onclick = () => eliminarDeHistorial(item.id);
 
@@ -1657,14 +1943,151 @@ Saludos, Myriedesign`;
         mostrarToast('Plantilla original restaurada.');
     }
 
-    // --- Modal imagen ---
+    // --- Modal imagen y fotos anexas del historial ---
+
+    let idEnvioViendoFoto = null;
+    let idEnvioAdjuntandoFoto = null;
 
     function verImagenCompleta() {
-        if (urlImagenActual) $('modalImagen').classList.remove('hidden');
+        if (!urlImagenActual) return;
+        idEnvioViendoFoto = null;
+        $('imagenModal').src = urlImagenActual;
+        const barraAcciones = $('modalImagenAcciones');
+        if (barraAcciones) barraAcciones.classList.add('hidden');
+        $('modalImagen').classList.remove('hidden');
+    }
+
+    async function verFotoDeHistorial(id) {
+        const fotoDataUrl = await obtenerFotoHistorialDB(id);
+        if (!fotoDataUrl) {
+            mostrarToast('Esta guía no tiene imagen guardada. Elige una foto para anexarla.');
+            abrirSelectorFotoHistorial(id);
+            return;
+        }
+        idEnvioViendoFoto = id;
+        $('imagenModal').src = fotoDataUrl;
+        const barraAcciones = $('modalImagenAcciones');
+        if (barraAcciones) barraAcciones.classList.remove('hidden');
+        $('modalImagen').classList.remove('hidden');
+    }
+
+    function abrirSelectorFotoHistorial(id) {
+        idEnvioAdjuntandoFoto = id;
+        const input = $('inputFotoHistorial');
+        if (input) {
+            input.value = '';
+            input.click();
+        }
+    }
+
+    function cambiarFotoHistorialActual() {
+        if (idEnvioViendoFoto === null) return;
+        abrirSelectorFotoHistorial(idEnvioViendoFoto);
+    }
+
+    async function procesarFotoParaHistorial(event) {
+        const input = event && event.target;
+        const archivo = input && input.files && input.files[0];
+        const idDestino = idEnvioAdjuntandoFoto;
+        if (!archivo || idDestino === null) {
+            if (input) input.value = '';
+            return;
+        }
+
+        try {
+            const dataUrlCruda = await leerArchivoImagenComoDataUrl(archivo);
+            const dataUrlComprimida = await comprimirDataUrlParaHistorial(dataUrlCruda);
+            const guardada = await guardarFotoHistorialDB(idDestino, dataUrlComprimida);
+            if (!guardada) {
+                mostrarToast('No se pudo guardar la imagen en este navegador.', 'error');
+                return;
+            }
+
+            const lista = cargarHistorialCompleto().map((item) => (
+                item.id === idDestino ? { ...item, tieneFoto: true } : item
+            ));
+            guardarHistorial(lista);
+            renderizarHistorial();
+
+            if (idEnvioViendoFoto === idDestino && !$('modalImagen').classList.contains('hidden')) {
+                $('imagenModal').src = dataUrlComprimida;
+            }
+            mostrarToast('✅ Imagen de la guía anexada al historial.', 'success');
+        } catch (err) {
+            console.error('Error anexando imagen al historial:', err);
+            mostrarToast(err && err.message ? err.message : 'No se pudo procesar la imagen.', 'error');
+        } finally {
+            idEnvioAdjuntandoFoto = null;
+            if (input) input.value = '';
+        }
+    }
+
+    async function compartirFotoHistorialActual() {
+        if (idEnvioViendoFoto === null) return;
+        const item = cargarHistorialCompleto().find((x) => x.id === idEnvioViendoFoto);
+        const fotoDataUrl = await obtenerFotoHistorialDB(idEnvioViendoFoto);
+        if (!item || !fotoDataUrl) {
+            mostrarToast('No se encontró la imagen de esta guía.', 'error');
+            return;
+        }
+
+        const foto = await generarJpegCompartible(fotoDataUrl);
+        if (!foto) {
+            mostrarToast('No se pudo preparar la imagen para compartir.', 'error');
+            return;
+        }
+
+        const mensaje = item.mensaje || construirMensajeWhatsApp({
+            nombre: item.nombre,
+            empresa: item.empresa,
+            numeroGuia: item.numeroGuia,
+            plantilla: obtenerPlantillaGuardada()
+        });
+
+        if (navigator.share) {
+            const puedeSoloFoto = typeof navigator.canShare === 'function'
+                ? navigator.canShare({ files: [foto] })
+                : true;
+
+            if (puedeSoloFoto) {
+                const esIOS = esDispositivoIOS();
+                const shareConTexto = { files: [foto], text: mensaje };
+                const puedeFotoYTexto = !esIOS && (
+                    typeof navigator.canShare !== 'function' ||
+                    navigator.canShare(shareConTexto)
+                );
+
+                if (puedeFotoYTexto) {
+                    try {
+                        await navigator.share(shareConTexto);
+                        mostrarToast('✅ Foto y mensaje compartidos.', 'success');
+                        return;
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') return;
+                    }
+                }
+
+                copiarTextoEnSegundoPlano(mensaje);
+                try {
+                    await navigator.share({ files: [foto] });
+                    mostrarToast('✅ Foto compartida. Mensaje copiado para pegar.', 'success');
+                    return;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                }
+            }
+        }
+
+        descargarFotoLocal(foto, item);
+        copiarTextoEnSegundoPlano(mensaje);
+        mostrarToast('📥 Foto descargada y mensaje copiado.');
     }
 
     function cerrarImagenCompleta() {
+        idEnvioViendoFoto = null;
         $('modalImagen').classList.add('hidden');
+        const barraAcciones = $('modalImagenAcciones');
+        if (barraAcciones) barraAcciones.classList.add('hidden');
     }
 
     // --- Tema claro / oscuro ---
@@ -1800,6 +2223,11 @@ Saludos, Myriedesign`;
     root.dictarVoz = dictarVoz;
     root.verImagenCompleta = verImagenCompleta;
     root.cerrarImagenCompleta = cerrarImagenCompleta;
+    root.verFotoDeHistorial = verFotoDeHistorial;
+    root.abrirSelectorFotoHistorial = abrirSelectorFotoHistorial;
+    root.procesarFotoParaHistorial = procesarFotoParaHistorial;
+    root.compartirFotoHistorialActual = compartirFotoHistorialActual;
+    root.cambiarFotoHistorialActual = cambiarFotoHistorialActual;
     root.enviarWhatsApp = enviarWhatsApp;
     root.compartirFotoYMensaje = compartirFotoYMensaje;
     root.copiarMensaje = copiarMensaje;
