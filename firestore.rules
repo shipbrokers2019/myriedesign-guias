@@ -5,7 +5,15 @@ rules_version = '2';
 // ===============================================================
 //
 // This security rules file assumes the following per-user data structures
-// authenticated via Firebase Auth (Google Sign-In):
+// authenticated via Firebase Auth (Google Sign-In), plus a shared team
+// workspace under owner UID '7U0i5I7msHNaQCTgiEj2UAI1xL52':
+//
+// Shared Workspace Access:
+//   - Workspace owner path: users/7U0i5I7msHNaQCTgiEj2UAI1xL52/{envios,fotos,ajustes}
+//   - Authorized team members (full read/create/update/delete on shared workspace):
+//       1. '7U0i5I7msHNaQCTgiEj2UAI1xL52' (shipbrokers2019@gmail.com)
+//       2. '8xsjTQeie9UFXo8o1kHs8SUL9oh1' (myriedmarval1@gmail.com)
+//   - All other authenticated users can only access their own users/{uid} path.
 //
 // Collection: users/{uid}/envios
 // Document ID: {envioId} (stringified numeric timestamp/ID)
@@ -53,6 +61,18 @@ service cloud.firestore {
     // Check if the authenticated user owns the path scoped by uid
     function isOwner(uid) {
       return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Check if the authenticated user owns the path OR is an authorized
+    // member of the shared team workspace
+    function canAccessWorkspace(uid) {
+      return isOwner(uid) ||
+             (uid == '7U0i5I7msHNaQCTgiEj2UAI1xL52' &&
+              isAuthenticated() &&
+              request.auth.uid in [
+                '7U0i5I7msHNaQCTgiEj2UAI1xL52',
+                '8xsjTQeie9UFXo8o1kHs8SUL9oh1'
+              ]);
     }
 
     // Validate that the document contains all required fields
@@ -138,32 +158,32 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{uid}/envios/{envioId} {
-      allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && isValidEnvio(request.resource.data);
-      allow update: if isOwner(uid) &&
+      allow read: if canAccessWorkspace(uid);
+      allow create: if canAccessWorkspace(uid) && isValidEnvio(request.resource.data);
+      allow update: if canAccessWorkspace(uid) &&
                        areImmutableFieldsUnchanged(['id']) &&
                        isValidEnvio(request.resource.data);
-      allow delete: if isOwner(uid);
+      allow delete: if canAccessWorkspace(uid);
     }
 
     match /users/{uid}/fotos/{envioId} {
-      allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && isValidFoto(request.resource.data);
-      allow update: if isOwner(uid) &&
+      allow read: if canAccessWorkspace(uid);
+      allow create: if canAccessWorkspace(uid) && isValidFoto(request.resource.data);
+      allow update: if canAccessWorkspace(uid) &&
                        areImmutableFieldsUnchanged(['id']) &&
                        isValidFoto(request.resource.data);
-      allow delete: if isOwner(uid);
+      allow delete: if canAccessWorkspace(uid);
     }
 
     match /users/{uid}/ajustes/{docId} {
-      allow read: if isOwner(uid) && docId == 'config';
-      allow create: if isOwner(uid) &&
+      allow read: if canAccessWorkspace(uid) && docId == 'config';
+      allow create: if canAccessWorkspace(uid) &&
                        docId == 'config' &&
                        isValidAjustesConfig(request.resource.data);
-      allow update: if isOwner(uid) &&
+      allow update: if canAccessWorkspace(uid) &&
                        docId == 'config' &&
                        isValidAjustesConfig(request.resource.data);
-      allow delete: if isOwner(uid) && docId == 'config';
+      allow delete: if canAccessWorkspace(uid) && docId == 'config';
     }
 
     // Default deny all other paths

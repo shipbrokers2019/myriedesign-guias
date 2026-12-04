@@ -36,6 +36,26 @@ const FIREBASE_CONFIG = {
 
 const MAX_FOTO_DATAURL_CHARS = 900000;
 
+// Espacio compartido entre cuentas autorizadas de Myriedesign
+const SHARED_WORKSPACE_UID = '7U0i5I7msHNaQCTgiEj2UAI1xL52';
+const TEAM_UIDS = new Set([
+    '7U0i5I7msHNaQCTgiEj2UAI1xL52', // shipbrokers2019@gmail.com
+    '8xsjTQeie9UFXo8o1kHs8SUL9oh1'  // myriedmarval1@gmail.com
+]);
+const TEAM_EMAILS = new Set([
+    'shipbrokers2019@gmail.com',
+    'myriedmarval1@gmail.com'
+]);
+
+function obtenerWorkspaceUid(user = usuarioActual) {
+    if (!user) return '';
+    const correo = String(user.email || '').trim().toLowerCase();
+    if (TEAM_UIDS.has(user.uid) || TEAM_EMAILS.has(correo)) {
+        return SHARED_WORKSPACE_UID;
+    }
+    return user.uid;
+}
+
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 
@@ -52,6 +72,8 @@ try {
 
 let usuarioActual = null;
 let unsubEnvios = null;
+let ultimosEnvios = null;
+let ultimosEnviosMeta = null;
 let listenersCambioUsuario = [];
 let listenersEnvios = [];
 let listenersEstado = [];
@@ -109,9 +131,11 @@ function iniciarSuscripcionEnvios(uid) {
             lista.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
             const desdeCache = snapshot.metadata && snapshot.metadata.fromCache && !navigator.onLine;
             emitirEstado(desdeCache ? 'offline' : 'synced');
+            ultimosEnvios = lista;
+            ultimosEnviosMeta = { fromCache: Boolean(snapshot.metadata && snapshot.metadata.fromCache) };
             listenersEnvios.forEach((fn) => {
                 try {
-                    fn(lista, { fromCache: Boolean(snapshot.metadata && snapshot.metadata.fromCache) });
+                    fn(ultimosEnvios, ultimosEnviosMeta);
                 } catch (_) {}
             });
         },
@@ -131,8 +155,10 @@ getRedirectResult(auth).catch((err) => {
 
 onAuthStateChanged(auth, (user) => {
     usuarioActual = user || null;
+    ultimosEnvios = null;
+    ultimosEnviosMeta = null;
     if (usuarioActual) {
-        iniciarSuscripcionEnvios(usuarioActual.uid);
+        iniciarSuscripcionEnvios(obtenerWorkspaceUid(usuarioActual));
     } else {
         detenerSuscripcionEnvios();
         emitirEstado('idle');
@@ -171,6 +197,11 @@ const NubeMyriedesign = {
     alRecibirEnvios(cb) {
         if (typeof cb === 'function') {
             listenersEnvios.push(cb);
+            if (ultimosEnvios !== null) {
+                try {
+                    cb(ultimosEnvios, ultimosEnviosMeta || { fromCache: false });
+                } catch (_) {}
+            }
         }
     },
 
@@ -215,7 +246,7 @@ const NubeMyriedesign = {
         if (!limpio) return false;
         try {
             emitirEstado('syncing');
-            await setDoc(doc(db, 'users', usuarioActual.uid, 'envios', String(limpio.id)), limpio);
+            await setDoc(doc(db, 'users', obtenerWorkspaceUid(), 'envios', String(limpio.id)), limpio);
             emitirEstado(navigator.onLine ? 'synced' : 'offline');
             return true;
         } catch (err) {
@@ -235,7 +266,7 @@ const NubeMyriedesign = {
             for (let i = 0; i < limpios.length; i += 400) {
                 const batch = writeBatch(db);
                 limpios.slice(i, i + 400).forEach((item) => {
-                    const ref = doc(db, 'users', usuarioActual.uid, 'envios', String(item.id));
+                    const ref = doc(db, 'users', obtenerWorkspaceUid(), 'envios', String(item.id));
                     batch.set(ref, item);
                 });
                 await batch.commit();
@@ -252,7 +283,7 @@ const NubeMyriedesign = {
     async eliminarEnvio(id) {
         if (!usuarioActual || id === null || id === undefined) return false;
         try {
-            await deleteDoc(doc(db, 'users', usuarioActual.uid, 'envios', String(id)));
+            await deleteDoc(doc(db, 'users', obtenerWorkspaceUid(), 'envios', String(id)));
             return true;
         } catch (err) {
             console.error('Error eliminando envío en Firestore:', err);
@@ -266,7 +297,7 @@ const NubeMyriedesign = {
             for (let i = 0; i < ids.length; i += 400) {
                 const batch = writeBatch(db);
                 ids.slice(i, i + 400).forEach((id) => {
-                    batch.delete(doc(db, 'users', usuarioActual.uid, 'envios', String(id)));
+                    batch.delete(doc(db, 'users', obtenerWorkspaceUid(), 'envios', String(id)));
                 });
                 await batch.commit();
             }
@@ -280,12 +311,12 @@ const NubeMyriedesign = {
     async limpiarTodosEnvios() {
         if (!usuarioActual) return false;
         try {
-            const snap = await getDocs(collection(db, 'users', usuarioActual.uid, 'envios'));
+            const snap = await getDocs(collection(db, 'users', obtenerWorkspaceUid(), 'envios'));
             const ids = snap.docs.map((d) => d.id);
             if (ids.length > 0) {
                 await this.eliminarVariosEnvios(ids);
             }
-            const snapFotos = await getDocs(collection(db, 'users', usuarioActual.uid, 'fotos'));
+            const snapFotos = await getDocs(collection(db, 'users', obtenerWorkspaceUid(), 'fotos'));
             const idsFotos = snapFotos.docs.map((d) => d.id);
             if (idsFotos.length > 0) {
                 await this.eliminarVariasFotos(idsFotos);
@@ -305,7 +336,7 @@ const NubeMyriedesign = {
             return false;
         }
         try {
-            await setDoc(doc(db, 'users', usuarioActual.uid, 'fotos', String(id)), {
+            await setDoc(doc(db, 'users', obtenerWorkspaceUid(), 'fotos', String(id)), {
                 id: Number(id),
                 dataUrl,
                 guardadoEn: Date.now()
@@ -320,7 +351,7 @@ const NubeMyriedesign = {
     async obtenerFoto(id) {
         if (!usuarioActual || id === null || id === undefined) return '';
         try {
-            const snap = await getDoc(doc(db, 'users', usuarioActual.uid, 'fotos', String(id)));
+            const snap = await getDoc(doc(db, 'users', obtenerWorkspaceUid(), 'fotos', String(id)));
             if (!snap.exists()) return '';
             const data = snap.data();
             return data && typeof data.dataUrl === 'string' ? data.dataUrl : '';
@@ -333,7 +364,7 @@ const NubeMyriedesign = {
     async obtenerTodasFotos() {
         if (!usuarioActual) return {};
         try {
-            const snap = await getDocs(collection(db, 'users', usuarioActual.uid, 'fotos'));
+            const snap = await getDocs(collection(db, 'users', obtenerWorkspaceUid(), 'fotos'));
             const mapa = {};
             snap.forEach((d) => {
                 const data = d.data();
@@ -351,7 +382,7 @@ const NubeMyriedesign = {
     async eliminarFoto(id) {
         if (!usuarioActual || id === null || id === undefined) return false;
         try {
-            await deleteDoc(doc(db, 'users', usuarioActual.uid, 'fotos', String(id)));
+            await deleteDoc(doc(db, 'users', obtenerWorkspaceUid(), 'fotos', String(id)));
             return true;
         } catch (err) {
             console.error('Error eliminando foto en Firestore:', err);
@@ -365,7 +396,7 @@ const NubeMyriedesign = {
             for (let i = 0; i < ids.length; i += 400) {
                 const batch = writeBatch(db);
                 ids.slice(i, i + 400).forEach((id) => {
-                    batch.delete(doc(db, 'users', usuarioActual.uid, 'fotos', String(id)));
+                    batch.delete(doc(db, 'users', obtenerWorkspaceUid(), 'fotos', String(id)));
                 });
                 await batch.commit();
             }
@@ -379,7 +410,7 @@ const NubeMyriedesign = {
     async guardarAjustes({ telefonoPropio, plantilla }) {
         if (!usuarioActual) return false;
         try {
-            await setDoc(doc(db, 'users', usuarioActual.uid, 'ajustes', 'config'), {
+            await setDoc(doc(db, 'users', obtenerWorkspaceUid(), 'ajustes', 'config'), {
                 telefonoPropio: String(telefonoPropio || '').slice(0, 30),
                 plantilla: String(plantilla || '').slice(0, 5000),
                 updatedAt: Date.now()
@@ -394,7 +425,7 @@ const NubeMyriedesign = {
     async obtenerAjustes() {
         if (!usuarioActual) return null;
         try {
-            const snap = await getDoc(doc(db, 'users', usuarioActual.uid, 'ajustes', 'config'));
+            const snap = await getDoc(doc(db, 'users', obtenerWorkspaceUid(), 'ajustes', 'config'));
             return snap.exists() ? snap.data() : null;
         } catch (err) {
             console.error('Error leyendo ajustes desde Firestore:', err);

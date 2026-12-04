@@ -2376,9 +2376,12 @@ Saludos, Myriedesign`;
             actualizarUINube(nube.obtenerUsuario(), estado, detalle);
         });
 
-        nube.alRecibirEnvios((listaNube) => {
+        nube.alRecibirEnvios((listaNube, meta = {}) => {
             if (!nube.obtenerUsuario()) return;
             if (pendienteFusionInicialNube) {
+                if (meta && meta.fromCache && navigator.onLine && listaNube.length === 0) {
+                    return;
+                }
                 pendienteFusionInicialNube = false;
                 const local = cargarHistorialCompleto();
                 const { lista } = combinarHistoriales(listaNube, local);
